@@ -14,7 +14,7 @@ import platform
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,7 @@ from envtok.molecular.feature_cache import (
     FeatureSummary,
     descriptor_file,
     read_feature_cache,
+    read_feature_manifest,
     read_feature_summary,
     write_feature_cache,
 )
@@ -79,7 +80,9 @@ from envtok.molecular.selection import (
 from envtok.records import SourceRef, Split
 from envtok.selection.incidence import check_budget
 
-IMPLEMENTATION_VERSION = "molecular_v1.7"
+IMPLEMENTATION_VERSION = "molecular_v1.8"
+_FEATURE_IMPLEMENTATION_VERSION = "molecular_v1.7"
+"""The implementation version that last changed the feature cache key."""
 _PRE_CONSTRAINT_VERSIONS = {f"molecular_v1.{minor}" for minor in range(7)}
 
 MEMORY_BASE_BYTES = 512 * 2**20
@@ -322,7 +325,8 @@ class MolecularPipeline:
             {
                 "settings": feature_settings,
                 "source_sha256": self.source_hash,
-                "software": self.software,
+                "software": self.software
+                | {"implementation": _FEATURE_IMPLEMENTATION_VERSION},
             }
         )
         self.feature_directory = self.directory.parent / (
@@ -439,20 +443,12 @@ class MolecularPipeline:
 
     def _feature_manifest(self) -> dict[str, Any]:
         """The committed feature manifest, matching the frozen run if loaded."""
-        manifest_path = self.feature_directory / FEATURES
-        commit = _read_json(self.feature_directory / COMMIT, {"features_sha256"})
-        if (
-            not manifest_path.exists()
-            or _file_hash(manifest_path) != commit["features_sha256"]
-        ):
-            raise StaleCacheError("molecular feature metadata is missing or corrupt")
-        if self._loaded:
-            provenance = _read_json(
-                self.directory / "provenance.json", {"features_sha256"}
-            )
-            if _file_hash(manifest_path) != provenance["features_sha256"]:
-                raise StaleCacheError("frozen molecular feature metadata changed")
-        return _read_json(manifest_path, {"arrays_sha256"})
+        provenance = (
+            _read_json(self.directory / "provenance.json", {"features_sha256"})
+            if self._loaded
+            else None
+        )
+        return read_feature_manifest(self.feature_directory, provenance=provenance)
 
     @property
     def seed(self) -> int:
@@ -702,10 +698,6 @@ class MolecularPipeline:
         write_targets(
             self.directory, (candidates, mandatory, hierarchy, regions), atom_classes
         )
-        # Hold the written prototypes as file pages rather than a second copy.
-        regions = replace(
-            regions, prototypes=FrozenTargets.unverified(self.directory).prototypes()
-        )
         self._built = candidates, mandatory, hierarchy, regions
         self.timings["targets_seconds"] = time.perf_counter() - start
         return self._built
@@ -838,10 +830,9 @@ class MolecularPipeline:
             provenance = _read_json(
                 self.directory / "provenance.json", {"features_sha256"}
             )
-            if _file_hash(manifest_path) != provenance["features_sha256"]:
-                raise StaleCacheError("frozen molecular feature metadata changed")
             summary = read_feature_summary(
-                self.feature_directory, self._feature_manifest()
+                self.feature_directory,
+                read_feature_manifest(self.feature_directory, provenance=provenance),
             )
             atom_classes = targets.atom_classes()
             if atom_classes is None:

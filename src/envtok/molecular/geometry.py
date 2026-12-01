@@ -15,14 +15,16 @@ import hashlib
 import heapq
 import math
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, TypeAlias
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
-from envtok.errors import ConfigError
+from envtok.errors import ConfigError, StaleCacheError
 from envtok.molecular.selection import _positive_integer
 
 Descriptor: TypeAlias = tuple[str, npt.NDArray[np.float64]]
@@ -35,10 +37,52 @@ class GeometryRegions:
     """Approximate regions, bounded prototypes and individually reported overflow."""
 
     targets: dict[str, frozenset[str]]
-    prototypes: dict[str, npt.NDArray[np.float64]]
+    prototypes: Mapping[str, npt.NDArray[np.float64]]
     overflow: tuple[tuple[str, int, str, float], ...]
     sampled_counts: dict[str, int]
     radius: float
+
+
+class PrototypeRows(Mapping[str, npt.NDArray[np.float64]]):
+    """Resolve each class's fitted prototypes from descriptor rows on access."""
+
+    def __init__(
+        self,
+        rows: Mapping[str, npt.NDArray[np.int64]],
+        load_vectors: Callable[[], npt.NDArray[Any]],
+    ) -> None:
+        """Retain the row indices and defer opening the descriptor array."""
+        self.rows = rows
+        self._load_vectors = load_vectors
+
+    @cached_property
+    def _vectors(self) -> npt.NDArray[Any]:
+        return self._load_vectors()
+
+    @override
+    def __getitem__(self, key: str) -> npt.NDArray[np.float64]:
+        """Return this class's read-only float64 unit vectors in fitted order."""
+        indices = self.rows[key]
+        vectors = self._vectors
+        if ((indices < 0) | (indices >= len(vectors))).any():
+            raise StaleCacheError(
+                "geometry prototype rows are outside the descriptor cache"
+            )
+        centres = _unit_rows(vectors[indices])
+        centres.setflags(write=False)
+        return centres
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.rows)
+
+    @override
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    @override
+    def __contains__(self, key: object) -> bool:
+        return key in self.rows
 
 
 _NONFINITE = "local descriptors must be nonempty finite vectors"
@@ -229,8 +273,8 @@ def _reservoir(
     groups: Mapping[str, str | None],
     limit: int,
     seed: int,
-) -> npt.NDArray[np.float64]:
-    """Round-robin over seeded group order, each group in seeded atom order.
+) -> list[int]:
+    """Choose row positions in seeded group order, each group in seeded atom order.
 
     Only the first ``depth`` environments of each group can be drawn, so each
     group is ranked with a partial sort rather than a full one.
@@ -264,12 +308,13 @@ def _reservoir(
                 if len(chosen) == target:
                     break
         level += 1
-    return rows.block(chosen)
+    return chosen
 
 
 def _prototypes(
     reservoir: npt.NDArray[np.float64], radius: float, cap: int
-) -> npt.NDArray[np.float64]:
+) -> list[int]:
+    """Choose prototype positions within the reservoir by farthest-point sampling."""
     chosen = [0]
     distances = np.linalg.norm(reservoir - reservoir[0], axis=1)
     while len(chosen) < min(cap, len(reservoir)):
@@ -280,7 +325,7 @@ def _prototypes(
         distances = np.minimum(
             distances, np.linalg.norm(reservoir - reservoir[index], axis=1)
         )
-    return reservoir[chosen].copy()
+    return chosen
 
 
 def build_geometry_regions(
@@ -297,6 +342,8 @@ def build_geometry_regions(
     Zero vectors are retained as an explicit degenerate descriptor value. An
     environment outside every prototype radius gets no region target and is
     reported separately; selecting one overflow never covers another overflow.
+    Descriptor pools retain row indices and reconstruct prototype vectors on
+    access. Keep the pool's descriptor matrix unchanged while using the result.
     """
     if not math.isfinite(radius) or radius < 0:
         raise ConfigError("prototype region radius must be finite and nonnegative")
@@ -310,12 +357,20 @@ def build_geometry_regions(
         rid: set() for rid in sorted(_record_ids(descriptors))
     }
     prototypes: dict[str, npt.NDArray[np.float64]] = {}
+    prototype_rows: dict[str, npt.NDArray[np.int64]] = {}
     overflow: list[tuple[str, int, str, float]] = []
     sampled_counts: dict[str, int] = {}
     for class_id, rows in sorted(classes.items()):
-        reservoir = _reservoir(rows, group_ids or {}, reservoir_size, seed)
-        centres = _prototypes(reservoir, radius, prototype_cap)
-        prototypes[class_id] = centres
+        sampled = _reservoir(rows, group_ids or {}, reservoir_size, seed)
+        reservoir = rows.block(sampled)
+        chosen = _prototypes(reservoir, radius, prototype_cap)
+        centres = reservoir[chosen]
+        if rows.rows is None:
+            prototypes[class_id] = centres
+        else:
+            prototype_rows[class_id] = rows.rows[
+                [sampled[position] for position in chosen]
+            ]
         sampled_counts[class_id] = len(reservoir)
         namespace = hashlib.sha256(class_id.encode()).hexdigest()
         labels = [f"geometry:{namespace}:{index}" for index in range(len(centres))]
@@ -337,9 +392,13 @@ def build_geometry_regions(
                     overflow.append(
                         (record_id, atoms[start + offset], class_id, distance)
                     )
+    frozen_prototypes: Mapping[str, npt.NDArray[np.float64]] = prototypes
+    if isinstance(descriptors, DescriptorPool):
+        matrix = descriptors.vectors
+        frozen_prototypes = PrototypeRows(prototype_rows, lambda: matrix)
     return GeometryRegions(
         targets={rid: frozenset(values) for rid, values in targets.items()},
-        prototypes=prototypes,
+        prototypes=frozen_prototypes,
         overflow=tuple(overflow),
         sampled_counts=sampled_counts,
         radius=radius,

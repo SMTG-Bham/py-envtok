@@ -37,6 +37,7 @@ from envtok.molecular.manifests import (
     file_hash,
     list_columns,
     list_offsets,
+    read_json,
     token_lists,
     write_array_header,
     write_json,
@@ -78,6 +79,29 @@ def descriptor_file(directory: Path) -> Path | None:
         if (directory / name).exists():
             return directory / name
     return None
+
+
+def read_feature_manifest(
+    directory: Path, *, provenance: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Read the committed feature manifest, optionally pinned to a saved run."""
+    path = directory / FEATURES
+    commit = read_json(directory / COMMIT, {"features_sha256"})
+    if not path.is_file() or (digest := file_hash(path)) != commit["features_sha256"]:
+        raise StaleCacheError(_METADATA)
+    if provenance is not None and digest != provenance["features_sha256"]:
+        raise StaleCacheError("frozen molecular feature metadata changed")
+    return read_json(path, {"arrays_sha256"})
+
+
+def read_frozen_descriptors(directory: Path) -> npt.NDArray[np.float32]:
+    """Map a saved run's verified descriptors without opening feature tables."""
+    provenance = read_json(
+        directory / "provenance.json", {"feature_directory", "features_sha256"}
+    )
+    cache = Path(provenance["feature_directory"])
+    manifest = read_feature_manifest(cache, provenance=provenance)
+    return _checked(cache, manifest, (), verify=True)
 
 
 class SignatureTable:

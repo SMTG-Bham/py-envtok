@@ -165,6 +165,9 @@ def test_frozen_coverage_and_export_without_geometry_cache(
     assert report["nearest_selected_distances"] is None
     assert report["geometry_audit_status"] == "unavailable_feature_cache"
     assert loaded.export().is_file()
+    prototypes = loaded.build_targets()[3].prototypes
+    with pytest.raises(StaleCacheError, match="missing or corrupt"):
+        prototypes[next(iter(prototypes))]
     with pytest.raises(StaleCacheError, match="missing or corrupt"):
         loaded.featurize()
 

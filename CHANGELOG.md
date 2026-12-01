@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New molecular runs store geometry prototypes as descriptor row IDs and
+  reconstruct each class's float64 vectors on access. Older vector and JSON
+  target formats remain readable, and compatible feature caches are reused.
+
 ## 1.0.0 — 2026-11-27
 
 First stable release of the documented periodic workflow. Install it as

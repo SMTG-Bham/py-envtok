@@ -322,19 +322,27 @@ looked up. Geometry regions and the nearest-selected audit take the descriptor
 array directly and convert it to float64 in small chunks, so no class is held in
 float64 at once.
 
-A run's `targets.json` likewise records the digests of the frozen tables under
-`targets/`: the sorted token vocabulary, incidence, regions, hierarchy,
-classes, requirements, geometry classes and overflow as Parquet, the float64
-prototypes as `prototypes.npy`, and each descriptor row's fitted class as
-`atom_classes.npy`. Every table is checked against its digest when the targets
-are opened. The audit reads only the incidence, requirements, atom classes and
-overflow count, and from the feature cache only record IDs, row counts, graph
-statuses and the descriptors. Token signatures are kept in the feature cache
-only.
+A run's `targets.json` records the digests of the frozen tables under
+`targets/`. Parquet tables store the sorted token vocabulary, incidence,
+regions, hierarchy, classes, requirements, geometry classes and overflow.
+`prototype_rows.npy` stores the prototype row IDs as int64 values and
+`atom_classes.npy` stores each descriptor row's fitted class. Every table is
+checked against its digest when the targets are opened. The audit reads only
+the incidence, requirements, atom classes and overflow count, and from the
+feature cache only record IDs, row counts, graph statuses and the descriptors.
+Token signatures are kept in the feature cache only.
 
-Runs and feature caches written by `molecular_v1.5`, which kept targets and
-record metadata in single JSON documents, and earlier caches with
-`descriptors.npz` are still read when auditing or exporting a saved run.
+In new `molecular_v1.8` runs, `build_targets()` returns geometry regions whose
+`prototypes` mapping reconstructs one class's read-only float64 vectors on
+access. The class keys are available from the targets. Reading the vectors
+requires the matching feature cache and raises `StaleCacheError` if it is
+missing or changed. Coverage auditing and export remain available when that
+cache is missing.
+
+Saved runs with `prototypes.npy` or JSON targets continue to load their
+prototype vectors from the target files. Older feature caches with JSON record
+metadata or `descriptors.npz` are still readable when auditing or exporting a
+saved run.
 Because descriptors are memory-mapped, do not edit cache files while a pipeline
 is using them: their digests are checked when they are loaded, not on every
 access.
@@ -420,9 +428,9 @@ account for about 25 KiB each.
 | `molecular_v1.6` | 100,050 | 6 | 5,376 MiB | 649 MiB | 99 MiB | 5,817 MiB |
 
 Both versions select the same records and write byte-identical coverage
-reports. Most of the remaining target size is the float64 prototypes
-(569 MiB at 100,050 records). At 100,050 records the 5.8 GiB descriptor file did
-not fit in that machine's page cache. The select stage took 480 s but used only
+reports. The `molecular_v1.6` float64 prototypes account for 569 MiB of the
+100,050-record target files. The 5.8 GiB descriptor file exceeded that machine's
+page cache. The select stage took 480 s but used only
 91 s of CPU, waiting on disk reads for the rest; target fitting took 410 s, and
 how much of that was paging was not measured.
 
@@ -433,3 +441,11 @@ selected manifest, coverage report and exported structures matched byte for
 byte. Peak process RSS through export was about 490 MiB before and 485 MiB
 after in this small run. Peak memory at 100k records with this change remains
 unmeasured.
+
+A separate `build_targets()` benchmark used prebuilt features for 100,000
+synthetic records with one class per record and two orthogonal 680-component
+float32 descriptors per class. Both versions fitted 200,000 prototypes. With
+row IDs, target files fell from 1,047.1 to 11.0 MiB, peak anonymous memory fell
+from 1,650.0 to 525.2 MiB, and target fitting and writing took 5.7 seconds,
+down from 6.7 seconds in that run. Reconstructed float64 prototypes and all
+other target tables matched byte for byte.

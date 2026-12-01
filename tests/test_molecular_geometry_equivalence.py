@@ -51,8 +51,10 @@ def assert_regions_equal(current: Any, frozen: Any) -> None:
     assert current.radius == frozen.radius
     assert current.prototypes.keys() == frozen.prototypes.keys()
     for key, value in frozen.prototypes.items():
-        assert current.prototypes[key].dtype == value.dtype
-        assert np.array_equal(current.prototypes[key], value)
+        actual = current.prototypes[key]
+        assert actual.dtype == value.dtype
+        assert actual.shape == value.shape
+        assert actual.tobytes() == value.tobytes()
 
 
 @pytest.mark.parametrize("size", [1, 2, 3, 5, 7, 8, 9, 16, 17, 31, 64, 127, 680, 681])

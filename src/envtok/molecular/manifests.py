@@ -3,8 +3,8 @@
 A run's ``targets.json`` is a small manifest. It records the SHA-256 digest of
 each table under ``targets/``, which hold the frozen hierarchy, the incidence,
 the geometry regions and the overflow environments as Parquet tables and a
-NumPy array of prototypes. Tokens are stored once, in a sorted vocabulary, and
-referenced by position, so each token string is created once when loaded.
+NumPy array of prototype descriptor row IDs. Tokens are stored once, in a
+sorted vocabulary, and referenced by position.
 Consumers can read only the tables they need. Runs written before
 ``molecular_v1.6`` hold everything in ``targets.json`` and are still read.
 """
@@ -16,7 +16,7 @@ import hashlib
 import itertools
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, BinaryIO, TypeAlias
 
@@ -26,7 +26,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from envtok.errors import ConfigError, StaleCacheError
-from envtok.molecular.geometry import GeometryRegions
+from envtok.molecular.geometry import GeometryRegions, PrototypeRows
 from envtok.molecular.selection import Candidate, HierarchyResult, Target
 
 Built: TypeAlias = tuple[
@@ -39,7 +39,8 @@ TARGETS = "targets.json"
 """The run's target manifest; ``provenance.json`` records its digest."""
 TARGET_TABLES = "targets"
 """Directory beside ``targets.json`` holding the tables it lists."""
-_LAYOUT = "columnar-v1"
+_VECTOR_LAYOUT = "columnar-v1"
+_ROW_LAYOUT = "columnar-v2"
 _TOKENS = "tokens.parquet"
 _INCIDENCE = "incidence.parquet"
 _REGIONS = "regions.parquet"
@@ -48,6 +49,7 @@ _CLASSES = "classes.parquet"
 _REQUIREMENTS = "requirements.parquet"
 _GEOMETRY = "geometry.parquet"
 _PROTOTYPES = "prototypes.npy"
+_PROTOTYPE_ROWS = "prototype_rows.npy"
 _ATOM_CLASSES = "atom_classes.npy"
 _OVERFLOW = "overflow.parquet"
 _CORRUPT = "frozen molecular targets are missing or corrupt"
@@ -189,13 +191,19 @@ def write_targets(directory: Path, built: Built, atom_classes: AtomClasses) -> N
     candidates, mandatory, hierarchy, regions = built
     if any(type(row.cost) is not int for row in candidates):
         raise ConfigError("frozen molecular targets require whole-number atom costs")
-    if len({value.shape[1:] for value in regions.prototypes.values()}) > 1:
-        raise ConfigError("geometry prototypes must share one descriptor dimension")
+    stored = regions.prototypes
+    prototypes: Mapping[str, npt.NDArray[Any]]
+    if isinstance(stored, PrototypeRows):
+        prototypes, prototype_file, layout = stored.rows, _PROTOTYPE_ROWS, _ROW_LAYOUT
+    else:
+        prototypes, prototype_file, layout = stored, _PROTOTYPES, _VECTOR_LAYOUT
+        if len({value.shape[1:] for value in prototypes.values()}) > 1:
+            raise ConfigError("geometry prototypes must share one descriptor dimension")
     folder = directory / TARGET_TABLES
     folder.mkdir(exist_ok=True)
     vocabulary = sorted(_target_tokens(built))
     index = {token: position for position, token in enumerate(vocabulary)}
-    classes = sorted(regions.prototypes)
+    classes = sorted(prototypes)
     required = sorted(mandatory)
     tables: list[tuple[str, Callable[[], pa.Table]]] = [
         (_TOKENS, lambda: pa.table({"token": pa.array(vocabulary, pa.string())})),
@@ -226,7 +234,7 @@ def write_targets(directory: Path, built: Built, atom_classes: AtomClasses) -> N
                         [regions.sampled_counts[key] for key in classes], pa.int64()
                     ),
                     "prototype_rows": pa.array(
-                        [len(regions.prototypes[key]) for key in classes], pa.int64()
+                        [len(prototypes[key]) for key in classes], pa.int64()
                     ),
                 }
             ),
@@ -234,7 +242,9 @@ def write_targets(directory: Path, built: Built, atom_classes: AtomClasses) -> N
         (_OVERFLOW, lambda: _overflow_table(regions, index)),
     ]
     digests = {name: write_table(folder / name, build()) for name, build in tables}
-    digests[_PROTOTYPES] = _write_prototypes(folder / _PROTOTYPES, regions)
+    digests[prototype_file] = _write_prototypes(
+        folder / prototype_file, prototypes, classes, indexed=layout == _ROW_LAYOUT
+    )
     names, codes = atom_classes
     positions = np.asarray([index[name] for name in names], dtype=np.int32)
     digests[_ATOM_CLASSES] = _write_array(
@@ -242,7 +252,11 @@ def write_targets(directory: Path, built: Built, atom_classes: AtomClasses) -> N
     )
     write_json(
         directory / TARGETS,
-        {"layout": _LAYOUT, "region_radius": regions.radius, "files": digests},
+        {
+            "layout": layout,
+            "region_radius": regions.radius,
+            "files": digests,
+        },
     )
 
 
@@ -343,17 +357,25 @@ def _write_array(path: Path, values: npt.NDArray[Any]) -> str:
     return stream.digest.hexdigest()
 
 
-def _write_prototypes(path: Path, regions: GeometryRegions) -> str:
-    """Stream every class's prototypes, in class order, into one float64 array."""
-    classes = sorted(regions.prototypes)
-    rows = sum(len(regions.prototypes[key]) for key in classes)
-    width = regions.prototypes[classes[0]].shape[1] if classes else 0
+def _write_prototypes(
+    path: Path,
+    values: Mapping[str, npt.NDArray[Any]],
+    classes: Sequence[str],
+    *,
+    indexed: bool,
+) -> str:
+    """Stream the classes' row IDs or vectors into a single NumPy array."""
+    rows = sum(len(values[key]) for key in classes)
+    shape: tuple[int, ...] = (rows,)
+    dtype = np.dtype(np.int64 if indexed else np.float64)
+    if not indexed:
+        shape = (rows, values[classes[0]].shape[1] if classes else 0)
     partial = path.with_name(path.name + ".partial")
     with partial.open("wb") as raw:
         stream = HashingWriter(raw)
-        write_array_header(stream, np.float64, (rows, width))
+        write_array_header(stream, dtype, shape)
         for key in classes:
-            stream.write(as_bytes(regions.prototypes[key], np.float64))
+            stream.write(as_bytes(values[key], dtype))
     partial.replace(path)
     return stream.digest.hexdigest()
 
@@ -365,7 +387,7 @@ class FrozenTargets:
     the targets are opened. Each method reads only the tables it needs.
     """
 
-    def __init__(self, directory: Path, *, verify: bool = True) -> None:
+    def __init__(self, directory: Path) -> None:
         """Open ``directory/targets.json`` and verify the tables it lists.
 
         Raises:
@@ -381,8 +403,10 @@ class FrozenTargets:
             self.legacy = manifest
             return
         files = manifest.get("files")
-        if manifest["layout"] != _LAYOUT or not isinstance(files, dict):
+        layout = manifest["layout"]
+        if layout not in (_VECTOR_LAYOUT, _ROW_LAYOUT) or not isinstance(files, dict):
             raise StaleCacheError(_CORRUPT)
+        self._prototype_file = _PROTOTYPE_ROWS if layout == _ROW_LAYOUT else _PROTOTYPES
         for name in (
             _TOKENS,
             _INCIDENCE,
@@ -391,19 +415,14 @@ class FrozenTargets:
             _CLASSES,
             _REQUIREMENTS,
             _GEOMETRY,
-            _PROTOTYPES,
+            self._prototype_file,
             _OVERFLOW,
             _ATOM_CLASSES,
         ):
             path = self.folder / name
-            if not path.is_file() or (verify and file_hash(path) != files.get(name)):
+            if not path.is_file() or file_hash(path) != files.get(name):
                 raise StaleCacheError(_CORRUPT)
         self.radius = manifest["region_radius"]
-
-    @classmethod
-    def unverified(cls, directory: Path) -> FrozenTargets:
-        """Open targets this process has just written, without re-reading them."""
-        return cls(directory, verify=False)
 
     def _table(self, name: str, columns: list[str] | None = None) -> pa.Table:
         return pq.read_table(self.folder / name, columns=columns)
@@ -506,24 +525,44 @@ class FrozenTargets:
         codes = np.load(self.folder / _ATOM_CLASSES, mmap_mode="r", allow_pickle=False)
         return self.tokens, codes
 
-    def prototypes(self) -> dict[str, npt.NDArray[np.float64]]:
-        """Each class's prototypes, as views of the memory-mapped array."""
+    def prototypes(self) -> Mapping[str, npt.NDArray[np.float64]]:
+        """Each class's float64 prototypes, resolved from the cache if indexed."""
         if self.legacy is not None:
             return {
                 key: np.asarray(value, dtype=np.float64)
                 for key, value in self.legacy["prototypes"].items()
             }
-        table = self._table(_GEOMETRY)
-        matrix = np.load(self.folder / _PROTOTYPES, mmap_mode="r", allow_pickle=False)
+        return self._columnar_prototypes(self._table(_GEOMETRY))
+
+    def _columnar_prototypes(
+        self, table: pa.Table
+    ) -> Mapping[str, npt.NDArray[np.float64]]:
+        values = np.load(
+            self.folder / self._prototype_file, mmap_mode="r", allow_pickle=False
+        )
         bounds = np.cumsum([0, *table.column("prototype_rows").to_pylist()]).tolist()
-        return {
-            self.tokens[cls]: matrix[start:stop]
+        indexed = self._prototype_file == _PROTOTYPE_ROWS
+        if indexed and (
+            values.shape != (bounds[-1],) or values.dtype.newbyteorder("=") != np.int64
+        ):
+            raise StaleCacheError(_CORRUPT)
+        prototypes = {
+            self.tokens[cls]: values[start:stop]
             for cls, (start, stop) in zip(
                 table.column("class").to_pylist(),
                 itertools.pairwise(bounds),
                 strict=True,
             )
         }
+        if indexed:
+            from envtok.molecular.feature_cache import (  # noqa: PLC0415 - shared table helpers live here
+                read_frozen_descriptors,
+            )
+
+            return PrototypeRows(
+                prototypes, partial(read_frozen_descriptors, self.directory)
+            )
+        return prototypes
 
     def load(self) -> Built:
         """Candidates, mandatory targets, fitted hierarchy and geometry regions."""
@@ -579,7 +618,7 @@ class FrozenTargets:
         overflow = self._table(_OVERFLOW)
         regions = GeometryRegions(
             targets=region_targets,
-            prototypes=self.prototypes(),
+            prototypes=self._columnar_prototypes(geometry),
             overflow=tuple(
                 (names.get(record_id, record_id), atom, tokens[cls], distance)
                 for record_id, atom, cls, distance in zip(
