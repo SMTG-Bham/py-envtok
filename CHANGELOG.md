@@ -2,12 +2,22 @@
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-01
+
+### Experimental molecular workflow
+
 - New molecular runs store geometry prototypes as descriptor row IDs and
   reconstruct each class's float64 vectors on access. Older vector and JSON
   target formats remain readable, and compatible feature caches are reused.
 - Molecular preparation retains compact candidate metadata. Featurisation
   rereads candidates in bounded batches, with temporary disk staging for
-  compressed sources. Python callers can still request full prepared records.
+  compressed sources. Python callers can use `prepare()` for the ingestion
+  report and `ingest()` for the full prepared records.
+- On 100,000 synthetic records with two workers, peak parent memory through
+  selection fell from 2,267 MiB to 1,208 MiB. Selection and export outputs
+  matched byte for byte. The scaling measurements cover engineering
+  performance. Downstream model accuracy requires separate held-out evaluation.
+  See the [molecular benchmarks](docs/molecular.md#scale-measurements).
 
 ## 1.0.0 — 2026-11-27
 
