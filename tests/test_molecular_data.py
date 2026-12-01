@@ -75,13 +75,15 @@ def test_selected_source_refs_preserve_order_labels_and_tensors(
 
 def test_selected_refs_in_source_with_vec_cell_frame(tmp_path: Path) -> None:
     path = tmp_path / "mixed.xyz"
-    path.write_text("1\n\nH 0 0 0\nVEC1 5 0 0\n1\n\nHe 0 0 0\n")
+    path.write_text("1\n\nH 0 0 0\nVEC1 5 0 0\n1\n\nHe 0 0 0\n\ntrailing text\n")
     records = list(iter_extxyz(path, label_namespace="test"))
-    (frame,) = iter_extxyz(
-        path, label_namespace="test", refs=[records[1].record.source_ref]
+    frame, cell_frame = iter_extxyz(
+        path, label_namespace="test", refs=[r.record.source_ref for r in records[::-1]]
     )
     assert frame.record_id == records[1].record_id
     assert frame.atoms.get_chemical_formula() == "He"
+    assert np.array_equal(cell_frame.atoms.cell.array, records[0].atoms.cell.array)
+    assert np.array_equal(cell_frame.atoms.pbc, records[0].atoms.pbc)
 
 
 def test_state_round_trip_preserves_precision_arrays_and_nested_metadata(
@@ -453,7 +455,7 @@ def test_prepare_hashes_each_exact_identity_once(
 
     monkeypatch.setattr("envtok.molecular.data.exact_identity", counted)
     prepared = prepare_records(reversed(records))
-    assert hashed == [r.record_id for r in records]
+    assert sorted(hashed) == [r.record_id for r in records]
     assert prepared.duplicate_lineage == {records[0].record_id: [records[1].record_id]}
     assert [r.record_id for r in prepared.candidates] == [
         r.record_id for r in records[::2]

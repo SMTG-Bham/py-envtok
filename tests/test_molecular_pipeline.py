@@ -6,6 +6,7 @@ import gc
 import gzip
 import json
 import weakref
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,9 @@ from envtok.molecular.cli import dispatch, is_molecular
 from envtok.molecular.data import export_records
 from envtok.molecular.manifests import write_json
 from envtok.molecular.pipeline import audit_selection
+from envtok.molecular.records import MolecularRecord
 from envtok.molecular.selection import Candidate, Target
+from envtok.records import SourceRef
 
 
 @pytest.fixture
@@ -89,7 +92,7 @@ def test_full_pipeline_restart_export_and_state(
 
 
 @pytest.mark.parametrize("compressed", [False, True])
-def test_features_release_records_and_later_stages_export_identically(
+def test_ingest_leaves_no_full_records_in_the_pipeline(
     molecular_config: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -106,9 +109,9 @@ def test_features_release_records_and_later_stages_export_identically(
     ids = [r.record_id for r in prepared.candidates]
     expected = export_records(prepared.candidates, tmp_path / "expected.extxyz")
     del prepared
-    pipeline.featurize()
     gc.collect()
     assert all(ref() is None for ref in original_atoms)
+    pipeline.featurize()
 
     def forbidden() -> None:
         pytest.fail("later stages must use the prepared candidate metadata")
@@ -126,6 +129,50 @@ def test_features_release_records_and_later_stages_export_identically(
     monkeypatch.setattr(loaded, "ingest", forbidden)
     loaded.featurize()
     assert loaded.export(tmp_path / "reloaded.extxyz").read_bytes() == saved
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_fresh_featurisation_streams_candidates_in_prepared_order(
+    molecular_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch, compressed: bool
+) -> None:
+    source = Path(molecular_config["source"]["path"])
+    template = ase.io.read(source, index=0)
+    assert isinstance(template, Atoms)
+    frames = []
+    for index in range(48):
+        frame = template.copy()
+        frame.positions[1, 0] += index / 100
+        frame.info["sid"] = str(index)
+        frames.append(frame)
+    ase.io.write(source, frames, format="extxyz")
+    if compressed:
+        packed = source.with_suffix(".extxyz.gz")
+        packed.write_bytes(gzip.compress(source.read_bytes()))
+        molecular_config["source"]["path"] = str(packed)
+
+    pipeline = MolecularPipeline(molecular_config)
+    source_records = pipeline._source_records
+    passes = []
+
+    def track(
+        refs: Sequence[SourceRef] | None = None, *, staging_dir: Path | None = None
+    ) -> Iterator[MolecularRecord]:
+        passes.append(refs is not None)
+        live = []
+        for record in source_records(refs, staging_dir=staging_dir):
+            live.append(weakref.ref(record.atoms))
+            if len(live) % 12 == 0:
+                gc.collect()
+                assert sum(ref() is not None for ref in live) <= 4
+            yield record
+
+    monkeypatch.setattr(pipeline, "_source_records", track)
+    report = pipeline.prepare()
+    features = pipeline.featurize()
+    assert len(features) == 48
+    assert [f.record_id for f in features] == list(report["split_manifest"])
+    assert passes == [False, True]
+    assert not list(pipeline.directory.glob(".source-*"))
 
 
 @pytest.mark.parametrize("missing", ["digest", "file", "invalid", "wrong-splits"])

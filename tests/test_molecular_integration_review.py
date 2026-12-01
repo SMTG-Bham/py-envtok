@@ -17,7 +17,6 @@ from ase import Atoms
 from envtok.errors import ConfigError, StaleCacheError
 from envtok.molecular import feature_cache
 from envtok.molecular import pipeline as pipeline_module
-from envtok.molecular.data import prepare_records
 from envtok.molecular.pipeline import MolecularPipeline
 from envtok.molecular.records import MolecularRecord
 from envtok.molecular.representations import MolecularFeatures, RepresentationSettings
@@ -70,21 +69,43 @@ def test_source_removed_and_mutated_configuration_rejected(
         fresh.ingest()
 
 
+@pytest.mark.parametrize("compact", [False, True])
 def test_source_change_during_ingestion_rejected(
-    review_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    review_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch, compact: bool
 ) -> None:
     pipeline = MolecularPipeline(review_config)
     source = Path(review_config["source"]["path"])
+    entry = "prepare_record_index" if compact else "prepare_records"
+    prepare = getattr(pipeline_module, entry)
 
     def change_source(*args: Any, **kwargs: Any) -> Any:
-        prepared = prepare_records(*args, **kwargs)
+        prepared = prepare(*args, **kwargs)
         source.write_text(source.read_text() + "\n")
         return prepared
 
-    monkeypatch.setattr("envtok.molecular.pipeline.prepare_records", change_source)
+    monkeypatch.setattr(pipeline_module, entry, change_source)
     with pytest.raises(StaleCacheError, match="source content changed"):
-        pipeline.ingest()
+        (pipeline.prepare if compact else pipeline.ingest)()
     assert not (pipeline.directory / "ingestion.json").exists()
+
+
+def test_source_change_during_featurisation_leaves_no_cache_commit(
+    review_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = MolecularPipeline(review_config)
+    read = pipeline._source_records
+
+    def change_at_end(*args: Any, **kwargs: Any) -> Iterator[MolecularRecord]:
+        yield from read(*args, **kwargs)
+        if args:
+            with pipeline.source.open("a") as source:
+                source.write("\n")
+
+    monkeypatch.setattr(pipeline, "_source_records", change_at_end)
+    with pytest.raises(StaleCacheError, match="source content changed"):
+        pipeline.featurize()
+    assert not (pipeline.feature_directory / "commit.json").exists()
+    assert not list(pipeline.directory.glob(".source-*"))
 
 
 def test_source_change_during_selected_reread_preserves_export(

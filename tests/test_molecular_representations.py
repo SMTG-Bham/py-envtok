@@ -641,3 +641,16 @@ def test_worker_batches_match_serial_features() -> None:
     assert [f.safeguard_targets for f in batch] == [f.safeguard_targets for f in serial]
     assert [f.token_hierarchy for f in batch] == [f.token_hierarchy for f in serial]
     assert [f.signatures for f in batch] == [f.signatures for f in serial]
+
+
+@pytest.mark.parametrize("species", [(), (1, 8)])
+def test_worker_batches_accept_one_pass_records_without_a_count(
+    species: tuple[int, ...],
+) -> None:
+    records = [_record(molecule("H2O")), _record(Atoms("H"))]
+    settings = rep.RepresentationSettings(backend="radial", species=species)
+    serial = rep.featurize_records(records, settings)
+    batch = list(rep.iter_features(iter(records), settings, workers=2))
+    assert [f.signatures for f in batch] == [f.signatures for f in serial]
+    for left, right in zip(batch, serial, strict=True):
+        assert np.array_equal(left.descriptors, right.descriptors)

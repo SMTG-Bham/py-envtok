@@ -1,8 +1,4 @@
-"""Restartable molecular pilot pipeline, manifests and independent auditing.
-
-Fresh runs keep full records through featurisation. Target fitting, selection
-and audit use compact candidate metadata and in-memory incidence.
-"""
+"""Restartable molecular pipeline with streamed preparation and featurisation."""
 
 from __future__ import annotations
 
@@ -17,6 +13,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from importlib import metadata
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -36,6 +33,7 @@ from envtok.molecular.data import (
     PreparedRecords,
     export_records,
     iter_extxyz,
+    prepare_record_index,
     prepare_records,
 )
 from envtok.molecular.feature_cache import (
@@ -94,7 +92,7 @@ MEMORY_QUEUED_ATOM_BYTES = 4 * 2**10
 
 
 def estimate_molecular_bytes(records: int, atoms: int, *, workers: int = 1) -> int:
-    """Estimate the memory the stages after ingestion add to the loaded records.
+    """Estimate the memory the stages after ingestion add to the current process.
 
     Covers featurisation (including queued worker batches), target fitting,
     selection and the audit. Descriptors are memory-mapped and not counted.
@@ -167,6 +165,23 @@ class _CandidateInfo:
     family_id: str | None
     split: str
     source_ref: SourceRef
+    species: tuple[int, ...]
+
+    @classmethod
+    def from_record(cls, record: MolecularRecord) -> _CandidateInfo:
+        return cls(
+            natoms=record.natoms,
+            formula=str(record.atoms.get_chemical_formula()),
+            audit_state=_json(record.state_key),
+            total_charge=record.total_charge,
+            spin_multiplicity=record.spin_multiplicity,
+            electronic_state_id=record.electronic_state_id,
+            label_namespace=record.label_namespace,
+            family_id=record.family_id,
+            split=record.split.value,
+            source_ref=record.record.source_ref,
+            species=tuple(sorted(set(record.atoms.numbers.tolist()))),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,19 +194,7 @@ class _CandidateIndex:
         cls, records: Iterable[MolecularRecord], split_sha256: str
     ) -> _CandidateIndex:
         rows = {
-            r.record_id: _CandidateInfo(
-                natoms=r.natoms,
-                formula=str(r.atoms.get_chemical_formula()),
-                audit_state=_json(r.state_key),
-                total_charge=r.total_charge,
-                spin_multiplicity=r.spin_multiplicity,
-                electronic_state_id=r.electronic_state_id,
-                label_namespace=r.label_namespace,
-                family_id=r.family_id,
-                split=r.split.value,
-                source_ref=r.record.source_ref,
-            )
-            for r in records
+            record.record_id: _CandidateInfo.from_record(record) for record in records
         }
         return cls(rows, split_sha256)
 
@@ -333,7 +336,6 @@ class MolecularPipeline:
             "features-" + feature_key[:16]
         )
         self.feature_directory.mkdir(parents=True, exist_ok=True)
-        self._prepared: PreparedRecords | None = None
         self._index: _CandidateIndex | None = None
         self._features: tuple[MolecularFeatures, ...] | None = None
         self._descriptors: npt.NDArray[np.float32] | None = None
@@ -392,7 +394,6 @@ class MolecularPipeline:
         self.runtime_software = _software()
         self._source_stat = None
         self._loaded = True
-        self._prepared = None
         self._index = None
         self._features = None
         self._descriptors = None
@@ -456,7 +457,10 @@ class MolecularPipeline:
         return int(self.settings["reproducibility"]["seed"])
 
     def _source_records(
-        self, refs: Sequence[SourceRef] | None = None
+        self,
+        refs: Sequence[SourceRef] | None = None,
+        *,
+        staging_dir: Path | None = None,
     ) -> Iterator[MolecularRecord]:
         source = {
             key: value
@@ -468,13 +472,57 @@ class MolecularPipeline:
             for key, value in self.settings["state"].items()
             if key != "strict_training_export"
         }
-        return iter_extxyz(self.source, refs=refs, **source, **state)
+        return iter_extxyz(
+            self.source, refs=refs, staging_dir=staging_dir, **source, **state
+        )
+
+    def prepare(self) -> dict[str, Any]:
+        """Prepare compact candidate metadata and write the ingestion reports."""
+        self._check_source()
+        start = time.perf_counter()
+        eligible: dict[str, _CandidateInfo] = {}
+
+        def remember(record: MolecularRecord) -> None:
+            eligible[record.record_id] = _CandidateInfo.from_record(record)
+
+        audit = prepare_record_index(
+            self._source_records(),
+            remember,
+            validation_fraction=self.settings["split"]["validation_fraction"],
+            seed=self.seed,
+            include_constraints=self.software["implementation"]
+            not in _PRE_CONSTRAINT_VERSIONS,
+        )
+        self._check_source()
+        splits = audit["split_manifest"]
+        rows = {
+            record_id: eligible[record_id]
+            for record_id, split in splits.items()
+            if split == Split.TRAIN
+        }
+        report = {
+            **audit,
+            "eligible_records": len(splits),
+            "candidate_records": len(rows),
+            "source_sha256": self.source_hash,
+            "missing_charge": sum(eligible[rid].total_charge is None for rid in splits),
+            "missing_multiplicity": sum(
+                eligible[rid].spin_multiplicity is None for rid in splits
+            ),
+        }
+        self._write_ingestion(report)
+        self._index = _CandidateIndex(rows, _digest(splits))
+        self.timings["ingest_seconds"] = time.perf_counter() - start
+        return report
+
+    def _write_ingestion(self, report: Mapping[str, Any]) -> None:
+        if not self._loaded:
+            _write_json(self.directory / "ingestion.json", report)
+            _write_json(self.directory / "splits.json", report["split_manifest"])
 
     def ingest(self) -> PreparedRecords:
-        """Return full prepared records, re-reading them if already released."""
+        """Materialise full prepared records for callers that request them."""
         self._check_source()
-        if self._prepared is not None:
-            return self._prepared
         start = time.perf_counter()
         prepared = prepare_records(
             self._source_records(),
@@ -508,23 +556,19 @@ class MolecularPipeline:
                 ),
             }
         )
-        if not self._loaded:
-            _write_json(self.directory / "ingestion.json", report)
-            _write_json(self.directory / "splits.json", prepared.split_manifest)
+        self._write_ingestion(report)
         self.timings["ingest_seconds"] = time.perf_counter() - start
-        self._prepared = prepared
+        self._index = _CandidateIndex.from_records(
+            prepared.candidates, _digest(prepared.split_manifest)
+        )
         return prepared
 
     def _candidate_index(self) -> _CandidateIndex:
-        if self._index is None and self._loaded and self._prepared is None:
+        if self._index is None and self._loaded:
             self._index = self._saved_candidate_index()
         if self._index is None:
-            prepared = self.ingest()
-            self._index = _CandidateIndex.from_records(
-                prepared.candidates, _digest(prepared.split_manifest)
-            )
-            if self._loaded:
-                self._prepared = None
+            self.prepare()
+        assert self._index is not None  # noqa: S101 - prepare sets the index
         return self._index
 
     def _saved_candidate_index(self) -> _CandidateIndex | None:
@@ -554,60 +598,69 @@ class MolecularPipeline:
         self._check_source()
         if self._features is not None:
             return self._features
-        prepared = None if self._loaded else self.ingest()
-        if prepared is not None:
-            if not prepared.candidates:
+        index = None if self._loaded else self._candidate_index()
+        natoms = 0
+        if index is not None:
+            if not index.rows:
                 raise ConfigError(
                     "no eligible training candidates; official held-out splits "
                     "are never used for fitting"
                 )
-            self._check_memory(prepared.candidates)
+            natoms = sum(record.natoms for record in index.rows.values())
+            self._check_memory(len(index.rows), natoms)
         start = time.perf_counter()
         commit_path = self.feature_directory / COMMIT
-        if prepared is None or (
+        if index is None or (
             self.settings["execution"]["resume"] and commit_path.exists()
         ):
             features = self._load_features()
         else:
-            records = prepared.candidates
-            geometry = {
-                key: value
-                for key, value in self.settings["geometry"].items()
-                if key not in {"average", "normalize", "cache_dtype"}
-            }
-            geometry["species"] = tuple(geometry["species"]) or tuple(
-                sorted({int(z) for record in records for z in record.atoms.numbers})
-            )
-            settings = RepresentationSettings(
-                **geometry,
-                graph_radius=self.settings["chemistry"]["graph_radius"],
-                allow_validated_perception=self.settings["chemistry"][
-                    "allow_validated_perception"
-                ],
-            )
-            execution = self.settings["execution"]
-            features = self._write_features(
-                iter_features(
-                    records,
-                    settings,
-                    workers=execution["workers"],
-                    threads_per_worker=execution["threads_per_worker"],
-                ),
-                sum(record.natoms for record in records),
-                settings,
-            )
+            features = self._featurize_candidates(index, natoms)
         self._check_source()
-        if self._prepared is not None:
-            self._candidate_index()
         self._features = features
-        self._prepared = None
         self.timings["featurize_seconds"] = time.perf_counter() - start
         return self._features
 
-    def _check_memory(self, records: Sequence[MolecularRecord]) -> None:
+    def _featurize_candidates(
+        self, index: _CandidateIndex, natoms: int
+    ) -> tuple[MolecularFeatures, ...]:
+        geometry = {
+            key: value
+            for key, value in self.settings["geometry"].items()
+            if key not in {"average", "normalize", "cache_dtype"}
+        }
+        geometry["species"] = tuple(geometry["species"]) or tuple(
+            sorted({z for record in index.rows.values() for z in record.species})
+        )
+        settings = RepresentationSettings(
+            **geometry,
+            graph_radius=self.settings["chemistry"]["graph_radius"],
+            allow_validated_perception=self.settings["chemistry"][
+                "allow_validated_perception"
+            ],
+        )
+        execution = self.settings["execution"]
+        with TemporaryDirectory(prefix=".source-", dir=self.directory) as staging:
+            records = self._source_records(
+                [row.source_ref for row in index.rows.values()],
+                staging_dir=Path(staging),
+            )
+            return self._write_features(
+                iter_features(
+                    records,
+                    settings,
+                    record_count=len(index.rows),
+                    workers=execution["workers"],
+                    threads_per_worker=execution["threads_per_worker"],
+                ),
+                natoms,
+                settings,
+            )
+
+    def _check_memory(self, records: int, natoms: int) -> None:
         """Refuse to continue if the estimated peak exceeds ``memory_budget``.
 
-        The peak is what this process holds now, with the records loaded, plus
+        The peak is what this process holds now, including candidate metadata, plus
         :func:`estimate_molecular_bytes` for the remaining stages.
         """
         execution = self.settings["execution"]
@@ -615,14 +668,14 @@ class MolecularPipeline:
         if budget is None:
             return
         estimate = estimate_molecular_bytes(
-            len(records),
-            sum(record.natoms for record in records),
+            records,
+            natoms,
             workers=execution["workers"],
         )
         check_budget(
             (resident_bytes() or 0) + estimate,
             budget,
-            f"Molecular selection of {len(records)} records",
+            f"Molecular selection of {records} records",
         )
 
     def _write_features(
@@ -632,8 +685,13 @@ class MolecularPipeline:
         settings: RepresentationSettings,
     ) -> tuple[MolecularFeatures, ...]:
         """Write the feature cache, then return its memory-mapped features."""
+
+        def verified() -> Iterator[MolecularFeatures]:
+            yield from features
+            self._check_source()
+
         manifest = write_feature_cache(
-            self.feature_directory, features, natoms, settings
+            self.feature_directory, verified(), natoms, settings
         )
         loaded, self._descriptors = read_feature_cache(
             self.feature_directory, manifest, verify=False

@@ -101,5 +101,6 @@ separate reaction/cluster/metal/polymer/periodic profiles stay outside this
 small acceptance pass. Local parallel featurisation, a single memory-mapped
 descriptor array, columnar target and feature manifests and a memory budget
 have since been added (see the scaling tracking issue,
-SMTG-Bham/py-envtok#14). Full records must still fit in memory during preparation
-and featurisation. Later stages retain compact candidate metadata and incidence.
+SMTG-Bham/py-envtok#14). Preparation retains compact candidate metadata, and
+featurisation rereads eligible frames in bounded batches. Later stages use
+the candidate metadata and in-memory incidence.

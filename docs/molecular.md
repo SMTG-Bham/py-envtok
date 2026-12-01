@@ -352,14 +352,19 @@ directories. Descriptor arrays can be reused across selection settings; source,
 state mappings, representation settings/version and recorded software changes
 use another feature cache. Repeating deterministic stages preserves selected
 IDs. Set `execution.resume: false` in a new run configuration to recompute
-features. The pilot runs on a single machine. A fresh run holds full molecular
-records through featurisation.
-Target fitting, selection and audit then use compact candidate metadata and
-in-memory incidence. Calling `ingest()` explicitly can materialise all records
-again. Export reads the selected frames in selection order from the verified
-source. Indexed plain files yield one frame at a time. Sequential compressed
-files buffer selected frames during a filtered pass so export can restore their
-selection order.
+features. The pilot runs on a single machine. Preparation reads one frame at
+a time and keeps compact metadata for grouping, deduplication and split
+assignment. Featurisation rereads candidates in record-ID order and keeps
+only the frames it is processing or has queued. For compressed input it
+temporarily stages an uncompressed copy in the run directory, then releases
+that disk space when featurisation finishes. Target fitting, selection and
+audit use compact candidate metadata and in-memory incidence.
+
+In Python, `prepare()` returns the compact ingestion report. Use `ingest()`
+when you need full records in memory. Export reads the selected frames in
+selection order from the verified source. Indexed plain files yield one
+frame at a time. Sequential compressed files buffer selected frames during a
+filtered pass so export can restore their selection order.
 
 On a saved run, audit can rebuild the candidate metadata in a pass over the
 source using the recorded split assignments. If the split manifest is missing
@@ -385,11 +390,11 @@ physical core. Workers take batches of at most 64 records, and at most
 
 Set `execution.memory_budget` (for example `"64GB"`, or a byte count) to refuse
 a run whose estimated peak memory exceeds it. Before featurisation, the
-pipeline adds this process's resident memory, which includes the loaded
-records, to `estimate_molecular_bytes`: 512 MiB for the descriptor and
-perception libraries, 1.5 KiB per candidate atom for features, fitted targets,
-selection and the audit, and 4 KiB per atom of each worker batch waiting to be
-written. These constants were calibrated, with headroom, on perturbed copies of
+pipeline adds the process's resident memory, including compact candidate
+metadata, to `estimate_molecular_bytes`. The estimate allows 512 MiB for the
+descriptor and perception libraries, 1.5 KiB per candidate atom for features,
+fitted targets, selection and audit, and 4 KiB per atom in queued worker
+batches. These constants were calibrated, with headroom, on perturbed copies of
 OMol records, whose fine tokens are almost all distinct; pools that repeat
 chemical environments need less. Memory-mapped descriptors are read through
 the page cache and are not counted. Like the worker settings, the budget does
@@ -403,6 +408,37 @@ with payload strings. Across eight 64-record SOAP batches, serialized worker
 results (including descriptors) fell from 37.27 to 36.34 MiB. Feature-cache
 files, selection and export matched byte for byte with one and two workers.
 Whole-run parent peak RSS on this sample was similar before and after.
+
+The 100,000-record synthetic radial benchmark used six atoms per record and
+one native thread per worker. It compared the payload registry and original
+worker messages with the digest registry and batched signature tables while
+keeping the rest of the pipeline fixed. Feature-cache files, selected IDs,
+selected manifests and coverage reports matched byte for byte across the
+four runs. The peaks below are anonymous memory in the parent process.
+
+| Signature handling | Workers | Featurisation peak (MiB) | Peak through selection (MiB) |
+|---|---:|---:|---:|
+| Full payloads | 1 | 1,793.3 | 1,979.8 |
+| Digests and batched signatures | 1 | 1,802.1 | 1,983.2 |
+| Full payloads | 2 | 1,968.7 | 2,238.0 |
+| Digests and batched signatures | 2 | 1,930.2 | 2,266.9 |
+
+The two-worker run with signature digests also served as the baseline for
+streamed preparation and featurisation. Rereading candidates added time
+during featurisation. Peak parent anonymous memory through selection fell
+from 2,266.9 to 1,208.0 MiB.
+
+| Stage | Before (s) | Streamed (s) | Before peak (MiB) | Streamed peak (MiB) |
+|---|---:|---:|---:|---:|
+| Ingest | 27.9 | 33.3 | 1,411.6 | 286.6 |
+| Featurise | 25.3 | 47.5 | 1,930.2 | 618.8 |
+| Build targets | 10.7 | 10.2 | 2,266.9 | 994.0 |
+| Select and audit | 7.3 | 4.8 | 2,215.5 | 1,208.0 |
+
+Two-worker runs produced byte-identical split and ingestion reports, feature
+caches, target tables, selected IDs and manifests, coverage reports and
+exports. This held for the 29,696- and 100,000-record synthetic pools and for
+both bundled workflows, including the OMol sample with SOAP descriptors.
 
 Reusing exact identities during preparation reduced the median time to validate,
 group and deduplicate those 512 records from 0.163 to 0.097 seconds over three
@@ -439,8 +475,7 @@ the record-lifetime change counted 512 original ASE atom objects still reachable
 after featurisation before the change and zero afterward. The selected IDs,
 selected manifest, coverage report and exported structures matched byte for
 byte. Peak process RSS through export was about 490 MiB before and 485 MiB
-after in this small run. Peak memory at 100k records with this change remains
-unmeasured.
+after in this small run.
 
 A separate `build_targets()` benchmark used prebuilt features for 100,000
 synthetic records with one class per record and two orthogonal 680-component

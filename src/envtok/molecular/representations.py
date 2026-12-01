@@ -18,7 +18,7 @@ import json
 import math
 import multiprocessing
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from hashlib import blake2b, sha256
@@ -914,9 +914,10 @@ class _FeatureBatch:
 
 
 def iter_features(
-    records: Sequence[MolecularRecord],
+    records: Iterable[MolecularRecord],
     settings: RepresentationSettings,
     *,
+    record_count: int | None = None,
     workers: int = 1,
     threads_per_worker: int = 1,
 ) -> Iterator[MolecularFeatures]:
@@ -930,8 +931,13 @@ def iter_features(
     ``2 * workers + 1`` batches of at most ``MAX_BATCH`` records are queued
     or held, so a consumer that writes each record out as it arrives never
     holds every descriptor at once.
+
+    Supply the species vocabulary to stream a one-pass iterable. A record
+    count, when known, lets small pools use smaller worker batches.
     """
     if not settings.species:
+        if not isinstance(records, Sequence):
+            records = tuple(records)
         settings = replace(
             settings,
             species=tuple(
@@ -939,7 +945,9 @@ def iter_features(
             ),
         )
     digests = _SignatureDigests()
-    if workers <= 1 or len(records) <= 1:
+    if isinstance(records, Sequence):
+        record_count = len(records)
+    if workers <= 1 or record_count in (0, 1):
         for record in records:
             feature = featurize(record, settings)
             digests.merge(feature.signatures)
@@ -947,8 +955,13 @@ def iter_features(
         return
     from envtok.store.executor import thread_limits  # noqa: PLC0415
 
-    size = max(1, min(MAX_BATCH, math.ceil(len(records) / (4 * workers))))
-    starts = iter(range(0, len(records), size))
+    size = (
+        MAX_BATCH
+        if record_count is None
+        else max(1, min(MAX_BATCH, math.ceil(record_count / (4 * workers))))
+    )
+    stream = iter(records)
+    batches = iter(lambda: tuple(itertools.islice(stream, size)), ())
     with (
         thread_limits(threads_per_worker),
         ProcessPoolExecutor(
@@ -956,16 +969,15 @@ def iter_features(
         ) as pool,
     ):
 
-        def submit(start: int) -> Future[_FeatureBatch]:
-            batch = records[start : start + size]
+        def submit(batch: tuple[MolecularRecord, ...]) -> Future[_FeatureBatch]:
             return pool.submit(_featurize_batch, batch, settings)
 
         # Results are taken in order, and each is replaced by the next batch
         # before it is consumed, so finished batches cannot pile up.
-        pending = deque(map(submit, itertools.islice(starts, 2 * workers)))
+        pending = deque(map(submit, itertools.islice(batches, 2 * workers)))
         while pending:
             done = pending.popleft()
-            pending.extend(map(submit, itertools.islice(starts, 1)))
+            pending.extend(map(submit, itertools.islice(batches, 1)))
             batch = done.result()
             digests.merge(batch.signatures)
             yield from batch

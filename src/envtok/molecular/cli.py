@@ -54,11 +54,11 @@ def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dis
         data["hierarchy"]["min_source_support"] = min_support
         pipeline = MolecularPipeline(data)
     if command in {"ingest", "split", "inspect"}:
-        prepared = pipeline.ingest()
+        prepared = pipeline.prepare()
         return {
-            "records": len(prepared.records),
-            "candidates": len(prepared.candidates),
-            "exclusions": len(prepared.exclusions),
+            "records": prepared["eligible_records"],
+            "candidates": prepared["candidate_records"],
+            "exclusions": len(prepared["exclusions"]),
             "manifest": pipeline.directory / "ingestion.json",
         }
     if command in {"featurize", "tokenize"}:

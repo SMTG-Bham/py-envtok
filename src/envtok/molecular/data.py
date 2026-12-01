@@ -2,11 +2,11 @@
 
 import hashlib
 import json
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, TypedDict
 
 import numpy as np
 import numpy.typing as npt
@@ -67,6 +67,26 @@ class PreparedRecords:
     cross_split_duplicates: tuple[dict[str, Any], ...]
     group_warnings: tuple[str, ...]
     split_manifest: dict[str, str]
+
+
+class PreparationAudit(TypedDict):
+    """Reports shared by compact preparation and full-record ingestion."""
+
+    exclusions: tuple[dict[str, Any], ...]
+    duplicate_lineage: dict[str, list[str]]
+    conflicts: tuple[dict[str, Any], ...]
+    cross_split_duplicates: tuple[dict[str, Any], ...]
+    group_warnings: tuple[str, ...]
+    split_manifest: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparationRow:
+    record_id: str
+    split: Split
+    group_keys: tuple[tuple[str, str], ...]
+    identity: str
+    label_digest: str
 
 
 def _jsonable(value: Any) -> Any:
@@ -169,10 +189,14 @@ def iter_extxyz(  # noqa: PLR0913 - explicit adapter options
     label_sources: Mapping[str, str] | None = None,
     label_units: Mapping[str, str] | None = None,
     refs: Sequence[SourceRef] | None = None,
+    staging_dir: Path | None = None,
 ) -> Iterator[MolecularRecord]:
     """Read molecular frames, optionally in the order of selected source refs."""
     adapter = ExtxyzAdapter(
-        path, _options(dataset, revision, split, family_key, label_sources, label_units)
+        path,
+        _options(dataset, revision, split, family_key, label_sources, label_units),
+        compressed="stage" if staging_dir is not None else "sequential",
+        staging_dir=staging_dir,
     )
     records = (
         adapter.iter_records()
@@ -282,8 +306,23 @@ def _label_identity(record: MolecularRecord) -> str:
     )
 
 
+def _group_keys(record: MolecularRecord) -> tuple[tuple[str, str], ...]:
+    metadata = {**record.record.metadata, **record.atoms.info}
+    keys = [
+        (key, str(metadata[key]))
+        for key in _GROUP_KEYS
+        if metadata.get(key) is not None
+    ]
+    if record.family_id is not None:
+        keys.append(("family_id", record.family_id))
+    # Composition cannot split unknown conformers or states by geometry or charge.
+    return tuple(keys) or (
+        ("composition_fallback", str(sorted(record.atoms.numbers.tolist()))),
+    )
+
+
 def _groups(
-    records: list[MolecularRecord], include_constraints: bool
+    records: Sequence[_PreparationRow],
 ) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Find split groups and the first record ID for each repeated exact identity."""
     parents = {record.record_id: record.record_id for record in records}
@@ -298,33 +337,14 @@ def _groups(
     owners: dict[tuple[str, str], str] = {}
     warnings = []
     for record in records:
-        metadata = {**record.record.metadata, **record.atoms.info}
-        keys = [
-            (key, str(metadata[key]))
-            for key in _GROUP_KEYS
-            if metadata.get(key) is not None
-        ]
-        if record.family_id is not None:
-            keys.append(("family_id", record.family_id))
-        if not keys:
-            # Composition is deliberately broad: it cannot split unknown
-            # conformers or matched states by charge or geometry.
-            keys = [
-                ("composition_fallback", str(sorted(record.atoms.numbers.tolist())))
-            ]
+        if record.group_keys[0][0] == "composition_fallback":
             warnings.append(
                 f"{record.record_id}: missing grouping metadata; "
                 "grouped by exact composition"
             )
         # Identical source calculations bridge every declared family alias,
         # including aliases that would disappear when duplicate rows merge.
-        keys.append(
-            (
-                "exact_record",
-                exact_identity(record, include_constraints=include_constraints),
-            )
-        )
-        for key in keys:
+        for key in (*record.group_keys, ("exact_record", record.identity)):
             if key in owners:
                 owner = owners[key]
                 if key[0] == "exact_record":
@@ -338,12 +358,12 @@ def _groups(
 
 
 def _development_split(
-    records: list[MolecularRecord],
+    records: Sequence[_PreparationRow],
     validation_fraction: float,
     seed: int,
     groups: dict[str, str],
     warnings: list[str],
-) -> tuple[list[MolecularRecord], list[str]]:
+) -> dict[str, str]:
     group_splits: dict[str, set[Split]] = {}
     for record in records:
         group_splits.setdefault(groups[record.record_id], set()).add(record.split)
@@ -353,38 +373,40 @@ def _development_split(
                 f"{group}: related records span source splits {sorted(splits)}; "
                 "source assignments preserved"
             )
-    result = []
+    result = {}
     for record in records:
-        fraction = (
-            int(
-                hashlib.sha256(
-                    f"{seed}:{groups[record.record_id]}".encode()
-                ).hexdigest(),
-                16,
+        split = record.split
+        if validation_fraction and split is Split.TRAIN:
+            fraction = (
+                int(
+                    hashlib.sha256(
+                        f"{seed}:{groups[record.record_id]}".encode()
+                    ).hexdigest(),
+                    16,
+                )
+                / 2**256
             )
-            / 2**256
-        )
-        assigned = record
-        if record.split is Split.TRAIN and fraction < validation_fraction:
-            assigned = replace(
-                record, record=replace(record.record, split=Split.VALIDATION)
-            )
-        result.append(assigned)
-    return result, warnings
+            if fraction < validation_fraction:
+                split = Split.VALIDATION
+        result[record.record_id] = split.value
+    return result
 
 
 def _eligible_records(
     records: Iterable[MolecularRecord],
-) -> tuple[list[MolecularRecord], list[dict[str, Any]]]:
-    """Collect eligible records and exclusions in stable record-ID order."""
+    remember: Callable[[MolecularRecord], None],
+    *,
+    include_constraints: bool,
+) -> tuple[list[_PreparationRow], tuple[dict[str, Any], ...]]:
+    """Collect only preparation metadata in stable record-ID order."""
     eligible, exclusions = [], []
-    previous_id = None
-    for record in sorted(records, key=lambda item: item.record_id):
-        if record.record_id == previous_id:
+    seen: set[str] = set()
+    for record in records:
+        if record.record_id in seen:
             raise DuplicateRecordError(
                 f"duplicate molecular record ID: {record.record_id}"
             )
-        previous_id = record.record_id
+        seen.add(record.record_id)
         issues = validate_molecular_record(record)
         failed = [issue for issue in issues if issue.severity is not IssueSeverity.WARN]
         if failed:
@@ -398,8 +420,82 @@ def _eligible_records(
                 }
             )
         else:
-            eligible.append(record)
-    return eligible, exclusions
+            eligible.append(
+                _PreparationRow(
+                    record.record_id,
+                    record.split,
+                    _group_keys(record),
+                    exact_identity(record, include_constraints=include_constraints),
+                    _label_identity(record),
+                )
+            )
+            remember(record)
+    return sorted(eligible, key=lambda row: row.record_id), tuple(
+        sorted(exclusions, key=lambda row: row["record_id"])
+    )
+
+
+def prepare_record_index(
+    records: Iterable[MolecularRecord],
+    remember: Callable[[MolecularRecord], None],
+    *,
+    validation_fraction: float = 0.0,
+    seed: int = 20261105,
+    include_constraints: bool = True,
+) -> PreparationAudit:
+    """Prepare split and deduplication reports using only compact per-record data."""
+    if not 0.0 <= validation_fraction < 1.0:
+        raise ConfigError("validation_fraction must lie in [0, 1)")
+    eligible, exclusions = _eligible_records(
+        records, remember, include_constraints=include_constraints
+    )
+    groups, exact_matches, warnings = _groups(eligible)
+    compared: dict[str, list[_PreparationRow]] = {}
+    lineage: dict[str, list[str]] = {}
+    kept, conflicts, cross_split = [], [], []
+    for record in eligible:
+        first = exact_matches.get(record.record_id)
+        if first is None:
+            kept.append(record)
+            continue
+        previous = compared.setdefault(first, [])
+        duplicate = None
+        for other in previous:
+            if record.split is not other.split:
+                cross_split.append(
+                    {
+                        "record_ids": [other.record_id, record.record_id],
+                        "splits": [other.split.value, record.split.value],
+                        "conflicting_labels": record.label_digest != other.label_digest,
+                    }
+                )
+            elif record.label_digest == other.label_digest:
+                duplicate = other.record_id
+                break
+            else:
+                conflicts.append(
+                    {
+                        "record_ids": [other.record_id, record.record_id],
+                        "split": record.split.value,
+                        "reason": "same_exact_state_conflicting_labels_or_graph",
+                    }
+                )
+        if duplicate is None:
+            previous.append(record)
+            kept.append(record)
+        else:
+            lineage.setdefault(duplicate, []).append(record.record_id)
+    split_manifest = _development_split(
+        kept, validation_fraction, seed, groups, warnings
+    )
+    return {
+        "exclusions": exclusions,
+        "duplicate_lineage": lineage,
+        "conflicts": tuple(conflicts),
+        "cross_split_duplicates": tuple(cross_split),
+        "group_warnings": tuple(warnings),
+        "split_manifest": split_manifest,
+    }
 
 
 def prepare_records(
@@ -415,63 +511,30 @@ def prepare_records(
     held-out assignments remain intact; only TRAIN records may be assigned to
     development validation. Candidate fitting sees only the remaining TRAIN.
     """
-    if not 0.0 <= validation_fraction < 1.0:
-        raise ConfigError("validation_fraction must lie in [0, 1)")
-    eligible, exclusions = _eligible_records(records)
-    groups, exact_matches, warnings = _groups(eligible, include_constraints)
-    compared: dict[str, list[tuple[MolecularRecord, str]]] = {}
-    lineage: dict[str, list[str]] = {}
-    kept, conflicts, cross_split = [], [], []
-    for record in eligible:
-        # Also check that unique records' labels are finite and serializable.
-        labels = _label_identity(record)
-        first = exact_matches.get(record.record_id)
-        if first is None:
-            kept.append(record)
-            continue
-        previous = compared.setdefault(first, [])
-        duplicate = None
-        for other, other_labels in previous:
-            if record.split is not other.split:
-                cross_split.append(
-                    {
-                        "record_ids": [other.record_id, record.record_id],
-                        "splits": [other.split.value, record.split.value],
-                        "conflicting_labels": labels != other_labels,
-                    }
-                )
-            elif labels == other_labels:
-                duplicate = other.record_id
-                break
-            else:
-                conflicts.append(
-                    {
-                        "record_ids": [other.record_id, record.record_id],
-                        "split": record.split.value,
-                        "reason": "same_exact_state_conflicting_labels_or_graph",
-                    }
-                )
-        if duplicate is None:
-            previous.append((record, labels))
-            kept.append(record)
-        else:
-            lineage.setdefault(duplicate, []).append(record.record_id)
-    split_records, warnings = _development_split(
-        kept, validation_fraction, seed, groups, warnings
+    eligible = {}
+
+    def remember(record: MolecularRecord) -> None:
+        eligible[record.record_id] = record
+
+    report = prepare_record_index(
+        records,
+        remember,
+        validation_fraction=validation_fraction,
+        seed=seed,
+        include_constraints=include_constraints,
     )
+    split_records = []
+    for record_id, split in report["split_manifest"].items():
+        row = eligible[record_id]
+        if row.split.value != split:
+            row = replace(row, record=replace(row.record, split=Split(split)))
+        split_records.append(row)
     return PreparedRecords(
         records=tuple(split_records),
         candidates=tuple(
             record for record in split_records if record.split is Split.TRAIN
         ),
-        exclusions=tuple(exclusions),
-        duplicate_lineage=lineage,
-        conflicts=tuple(conflicts),
-        cross_split_duplicates=tuple(cross_split),
-        group_warnings=tuple(warnings),
-        split_manifest={
-            record.record_id: record.split.value for record in split_records
-        },
+        **report,
     )
 
 

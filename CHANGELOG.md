@@ -5,6 +5,9 @@
 - New molecular runs store geometry prototypes as descriptor row IDs and
   reconstruct each class's float64 vectors on access. Older vector and JSON
   target formats remain readable, and compatible feature caches are reused.
+- Molecular preparation retains compact candidate metadata. Featurisation
+  rereads candidates in bounded batches, with temporary disk staging for
+  compressed sources. Python callers can still request full prepared records.
 
 ## 1.0.0 — 2026-11-27
 

@@ -65,15 +65,16 @@ def _open(path: Path) -> IO[bytes]:
     return path.open("rb")
 
 
-def scan_frames(handle: IO[bytes], name: str) -> list[int]:
-    """Return the byte offset of every frame's atom-count line.
+def scan_frames(handle: IO[bytes], name: str, *, limit: int | None = None) -> list[int]:
+    """Return the byte offsets of the requested prefix of frame headers.
 
-    One sequential pass; lines are counted, not parsed. Blank lines between
-    frames are tolerated.
+    A single sequential pass counts atom lines and skips ASE cell-vector
+    lines and blank lines between frames.
 
     Args:
         handle: Binary stream positioned at the start of the file.
         name: File name used in error messages.
+        limit: Maximum number of offsets to find. The default scans to EOF.
 
     Returns:
         Offsets in stream coordinates.
@@ -81,14 +82,14 @@ def scan_frames(handle: IO[bytes], name: str) -> list[int]:
     Raises:
         UnsupportedInputError: If a frame does not start with an integer line.
     """
-    offsets = []
+    offsets: list[int] = []
     while True:
         position = handle.tell()
         line = handle.readline()
         if not line:
             break
         text = line.strip()
-        if not text:
+        if not text or (offsets and text.startswith(b"VEC")):
             continue
         try:
             natoms = int(text)
@@ -98,6 +99,8 @@ def scan_frames(handle: IO[bytes], name: str) -> list[int]:
                 f"got {text[:60]!r}"
             ) from None
         offsets.append(position)
+        if len(offsets) == limit:
+            break
         handle.readline()
         for _ in range(natoms):
             handle.readline()
@@ -118,6 +121,8 @@ def read_frame_at(path: Path, offset: int) -> Atoms:
         handle.seek(offset)
         natoms = int(handle.readline())
         rest = [handle.readline() for _ in range(natoms + 1)]
+        while (line := handle.readline()).lstrip().startswith(b"VEC"):
+            rest.append(line)
     text = f"{natoms}\n" + b"".join(rest).decode().replace("\r\n", "\n")
     atoms = ase.io.read(io.StringIO(text), format="extxyz", index=0, parallel=False)
     return cast("Atoms", atoms)
@@ -239,12 +244,15 @@ class ExtxyzAdapter(Adapter):
         self._staged[path] = signature, staged
         return staged
 
-    def _frame_offsets(self, path: Path) -> list[int]:
+    def _frame_offsets(self, path: Path, *, limit: int | None = None) -> list[int]:
         readable = self._readable(path)
-        if readable not in self._offsets:
-            with _open(readable) as handle:
-                self._offsets[readable] = scan_frames(handle, path.name)
-        return self._offsets[readable]
+        if readable in self._offsets:
+            return self._offsets[readable]
+        with _open(readable) as handle:
+            offsets = scan_frames(handle, path.name, limit=limit)
+        if limit is None:
+            self._offsets[readable] = offsets
+        return offsets
 
     @override
     def locators(self) -> Iterator[Locator]:
@@ -306,14 +314,12 @@ class ExtxyzAdapter(Adapter):
         for shard, keys in wanted.items():
             path = self._path_of(shard)
             if self.compressed != "sequential" or not _compression(path):
-                try:
-                    indexed[shard] = self._readable(path), self._frame_offsets(path)
-                except UnsupportedInputError:
-                    # ASE also accepts frames with trailing VEC cell vectors,
-                    # which the simple atom-count index cannot represent.
-                    pass
-                else:
-                    continue
+                limit = max(map(int, keys)) + 1
+                indexed[shard] = (
+                    self._readable(path),
+                    self._frame_offsets(path, limit=limit),
+                )
+                continue
             for frame, atoms in enumerate(self._iter_file(path)):
                 if str(frame) in keys:
                     found[shard, str(frame)] = atoms

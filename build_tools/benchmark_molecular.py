@@ -210,9 +210,14 @@ def bench_pipeline(
     sampler.start()
     pipeline = MolecularPipeline(yaml.safe_load(yaml.safe_dump(settings)))
     stages = {}
-    for stage in ("ingest", "featurize", "build_targets", "select"):
+    for stage, action in (
+        ("ingest", pipeline.prepare),
+        ("featurize", pipeline.featurize),
+        ("build_targets", pipeline.build_targets),
+        ("select", pipeline.select),
+    ):
         sampler.reset()
-        stages[stage] = {"seconds": _timed(getattr(pipeline, stage))}
+        stages[stage] = {"seconds": _timed(action)}
         stages[stage] |= sampler.stage_peaks()
     sampler.running = False
     candidates, mandatory, hierarchy, _ = pipeline.build_targets()
