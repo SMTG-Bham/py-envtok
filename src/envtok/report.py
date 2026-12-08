@@ -1,14 +1,8 @@
-"""Independent coverage audit, compression metrics and distribution diagnostics.
+"""Audit periodic coverage from selected IDs, cached incidence and fitted classes.
 
-The audit recomputes coverage from the selected record IDs, the cached
-record-token incidence and the frozen class mapping with DuckDB SQL. It shares
-no code with the selector's incidence arrays or greedy loop. It audits
-against the class universe fitted on the full eligible pool; classes are never
-rebuilt on the selected subset.
-
-Complete class coverage does not imply complete full-token coverage, so both
-are reported, along with atom- and structure-based retention, per-rung
-resolution loss and processing quality.
+DuckDB counts class, full-token and presence witnesses against the eligible
+pool independently of selection. Reports also summarise atom and structure
+retention, resolution loss, distributions and processing failures.
 """
 
 from __future__ import annotations

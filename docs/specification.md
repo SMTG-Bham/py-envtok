@@ -1,35 +1,16 @@
 # EnvTok specification
 
-This document defines the scientific profile `reference-723696d` and the
-package contracts EnvTok implements. Where the paper and the reference code
-differ, or where EnvTok deliberately differs from the reference, the
-difference is recorded in [`discrepancies.md`](discrepancies.md).
-
-The pipeline has independently reusable stages:
-
-`adapter → validated records → token cache → coverage classes → selection → audit, manifest and report → optional structure export`
-
-Selection returns a subset of the original configurations. It never crops
-atoms, changes geometries, averages labels or creates structures. A diversity
-cover does not preserve the sampling distribution, and it does not guarantee
-equivalent model accuracy. Compression is always reported by structure count
-and by atom count separately.
+The periodic pipeline tokenises validated records, fits classes on the eligible
+training split, selects intact structures by atom cost, audits the subset and
+optionally exports the originals. Structure retention, atom retention and
+held-out model accuracy are separate measurements.
 
 ## 1. Profile `reference-723696d`
 
-The profile reproduces the scientific behaviour of
-[`em819/omat24-chemenv-subset`](https://github.com/em819/omat24-chemenv-subset)
-at commit `723696de2c26584b8a907ef900690c0caf3c7b68`. That repository is
-distributed under the MIT licence, and its notice is in
-`LICENSES/omat24-chemenv-subset-MIT.txt`. The profile identifies behaviour
-only. EnvTok breaks ties by stable record IDs, so it does not promise to
-reproduce every historical selected ID.
-
-All settings live in `envtok.profiles.reference`. Settings the reference left
-to library defaults are written out explicitly. Their values were introspected
-in the reference environment and are stored in
-`tests/fixtures/reference/defaults-723696d.json`. A test checks that the
-frozen values match.
+The profile follows upstream commit `723696de2c26584b8a907ef900690c0caf3c7b68`.
+The package freezes the library defaults in `envtok.profiles.reference` and
+checks them against the pinned reference environment. Stable record-ID tie
+breaks can change the selected IDs. [Upstream source](https://github.com/em819/omat24-chemenv-subset/tree/723696de2c26584b8a907ef900690c0caf3c7b68) · [Discrepancy log](discrepancies.md) · [Fixture generation](https://github.com/SMTG-Bham/py-envtok/blob/main/build_tools/reference/README.md)
 
 ### 1.1 Geometry
 
@@ -46,33 +27,18 @@ frozen values match.
 | Rescue | `CrystalNN` with its default settings when ChemEnv assigns no environment |
 | Symmetry reuse | `SpacegroupAnalyzer(symprec=0.01, angle_tolerance=5)` orbits, with all-site fallback |
 
-ChemEnv structure environments are computed once per structure and read at
-both cutoffs. Each periodic contact keeps its image translation, so distinct
-images of the same atom are distinct contacts. The neighbour multiset, the
-geometry, the compression and the asymmetry of a site always come from the
-same chosen neighbour set.
+EnvTok computes ChemEnv environments once per structure and evaluates both
+cutoffs. Each contact retains its periodic image. Neighbour composition,
+geometry, compression and asymmetry all use the chosen contact set.
+Symmetry-equivalent sites share geometry but retain their individual moments.
+If orbit detection fails, EnvTok analyses every site and records the fallback.
 
-ChemEnv scores every candidate ordering of a site's neighbours against each
-model polyhedron. EnvTok scores all orderings of one separation plane together,
-as stacked arrays, instead of in one pymatgen call each. Every ordering passes
-through the same BLAS and LAPACK routines as pymatgen's per-call code, with its
-sums over equally aligned data, so each symmetry measure is bit-for-bit
-pymatgen's. The batched finder is used only when the installed pymatgen has
-exactly the code it mirrors (checked by source digest) and, on the running
-machine, its measures equal pymatgen's on a fixed set of orderings; otherwise
-pymatgen's own finder runs. This was verified with NumPy's bundled OpenBLAS on
-x86-64 under its default, Sandy Bridge and generic kernels. On the bundled
-OMat24 sample tokenisation is about 1.5 times faster on one worker.
-
-pymatgen's random fallback, used for a geometry with no usable separation
-plane, draws from an unseeded generator, so its raw CSM can differ between runs
-with either finder. On the bundled sample it changed the raw CSM of one of 237
-sites between two runs, without changing any token.
-
-Symmetry reuse is purely an optimisation. Geometric results are reused across
-an orbit, while each atom keeps its own initial moment. If spglib fails or
-returns an inconsistent dataset, every site is analysed individually and the
-fallback is recorded.
+The batched finder scores all orderings of a separation plane together.
+It runs only when the installed pymatgen source matches the verified digest
+and a local check reproduces pymatgen's symmetry measures exactly. Otherwise
+pymatgen scores the orderings itself. With either finder, pymatgen's random
+fallback can vary the raw CSM. On the bundled OMat24 sample, one of 237 sites
+varied between two runs and its token stayed the same.
 
 ### 1.2 Raw measurements
 
@@ -106,23 +72,17 @@ A full site token is the typed tuple
 | `dmin_bin` | ρ: 0 below 0.60; 1 for [0.60, 0.70); 2 for [0.70, 0.85); 3 for [0.85, 1.15); 4 at or above 1.15 |
 | `asym_bin` | A: 0 below 1; 1 for [1, 3); 2 at or above 3 |
 
-Undefined values are typed `None` internally. In the interchange string they
-map losslessly to `999`. The interchange string is
-`E_spin_nb_poly_f5_dmin_abin`, for example
-`Fe_0_Cl-O-O-O_T:4_3_1_2`. Some ChemEnv symbols contain underscores, so the
-string is parsed with three fields anchored at the start and three at the
-end. Keys whose neighbour list is not sorted are rejected.
-
-Moments must be collinear scalars. Vector moments fail validation with an
-actionable message and are never silently coerced. The moment field does not
-encode net charge or spin multiplicity. Net charge is an opt-in token field
-(§1.7).
+In the interchange key `E_spin_nb_poly_f5_dmin_abin`, undefined bins use
+`999` and a disabled moment uses `NA`. For example, `Fe_0_Cl-O-O-O_T:4_3_1_2`
+has three oxygen neighbours and one chlorine neighbour. The parser anchors
+the outer fields to allow underscores inside polyhedron names and requires
+sorted neighbours. Moment-aware profiles require collinear scalar moments.
+Net charge has its own optional field (§1.7).
 
 ### 1.4 Signature fields
 
-Rungs and presence families join token fields with `|`. The derived fields
-reproduce the reference SQL byte for byte. A test runs the reference SQL in
-DuckDB to check this.
+Rungs and presence families join token fields with `|`. Tests compare these projections
+with the upstream SQL in DuckDB.
 
 | Field | Definition |
 |---|---|
@@ -133,47 +93,25 @@ DuckDB to check this.
 
 ### 1.5 Ladder
 
-There are 11 identity levels and 3 modifier states, `(dmin, a_bin)`, then
-`(a_bin)`, then none. The modifier loop is the outer one, which gives 33
-rungs, finest first. Every projection is built from the original full token.
-This is not a nested tree: `R2a` re-splits by CSM reliability, and `R6`/`R7`
-restore geometry and coordination number after `R5`.
+Read each rung column from top to bottom before moving to the next.
+Rungs 0–10 append `dmin` and `a_bin` to the identity fields, rungs 11–21
+append only `a_bin`, and rungs 22–32 use the identity fields alone.
+Project each rung from the original full token. For example, after `R5`
+drops geometry and coordination, `R6` uses them again.
 
-| # | Rung | Signature fields |
-|---|---|---|
-| 0 | `R0_full` | elem \| spin \| nb \| poly \| f5 \| dmin \| a_bin |
-| 1 | `R1dA_drop_f5` | elem \| spin \| nb \| poly \| dmin \| a_bin |
-| 2 | `R2dA_drop_spin` | elem \| nb \| poly \| dmin \| a_bin |
-| 3 | `R2adA_unrel_poly` | elem \| nb \| poly_reliable \| dmin \| a_bin |
-| 4 | `R2bdA_binned_mult` | elem \| nb_binned \| poly_reliable \| cn_sig \| dmin \| a_bin |
-| 5 | `R3dA_nbset_poly` | elem \| nbset \| poly_reliable \| cn_sig \| dmin \| a_bin |
-| 6 | `R4dA_nbset_cn` | elem \| nbset \| cn_sig \| dmin \| a_bin |
-| 7 | `R5dA_nbset` | elem \| nbset \| dmin \| a_bin |
-| 8 | `R6dA_elem_poly` | elem \| poly_reliable \| cn_sig \| dmin \| a_bin |
-| 9 | `R7dA_elem_cn` | elem \| cn_sig \| dmin \| a_bin |
-| 10 | `R8dA_elem` | elem \| dmin \| a_bin |
-| 11 | `R0A` | elem \| spin \| nb \| poly \| f5 \| a_bin |
-| 12 | `R1A_drop_f5` | elem \| spin \| nb \| poly \| a_bin |
-| 13 | `R2A_drop_spin` | elem \| nb \| poly \| a_bin |
-| 14 | `R2aA_unrel_poly` | elem \| nb \| poly_reliable \| a_bin |
-| 15 | `R2bA_binned_mult` | elem \| nb_binned \| poly_reliable \| cn_sig \| a_bin |
-| 16 | `R3A_nbset_poly` | elem \| nbset \| poly_reliable \| cn_sig \| a_bin |
-| 17 | `R4A_nbset_cn` | elem \| nbset \| cn_sig \| a_bin |
-| 18 | `R5A_nbset` | elem \| nbset \| a_bin |
-| 19 | `R6A_elem_poly` | elem \| poly_reliable \| cn_sig \| a_bin |
-| 20 | `R7A_elem_cn` | elem \| cn_sig \| a_bin |
-| 21 | `R8A_elem` | elem \| a_bin |
-| 22 | `R0` | elem \| spin \| nb \| poly \| f5 |
-| 23 | `R1_drop_f5` | elem \| spin \| nb \| poly |
-| 24 | `R2_drop_spin` | elem \| nb \| poly |
-| 25 | `R2a_unrel_poly` | elem \| nb \| poly_reliable |
-| 26 | `R2b_binned_mult` | elem \| nb_binned \| poly_reliable \| cn_sig |
-| 27 | `R3_nbset_poly` | elem \| nbset \| poly_reliable \| cn_sig |
-| 28 | `R4_nbset_cn` | elem \| nbset \| cn_sig |
-| 29 | `R5_nbset` | elem \| nbset |
-| 30 | `R6_elem_poly` | elem \| poly_reliable \| cn_sig |
-| 31 | `R7_elem_cn` | elem \| cn_sig |
-| 32 | `R8_elem` | elem |
+| Identity fields | Rungs 0–10 | Rungs 11–21 | Rungs 22–32 |
+|---|---|---|---|
+| elem, spin, nb, poly, f5 | `R0_full` | `R0A` | `R0` |
+| elem, spin, nb, poly | `R1dA_drop_f5` | `R1A_drop_f5` | `R1_drop_f5` |
+| elem, nb, poly | `R2dA_drop_spin` | `R2A_drop_spin` | `R2_drop_spin` |
+| elem, nb, poly_reliable | `R2adA_unrel_poly` | `R2aA_unrel_poly` | `R2a_unrel_poly` |
+| elem, nb_binned, poly_reliable, cn_sig | `R2bdA_binned_mult` | `R2bA_binned_mult` | `R2b_binned_mult` |
+| elem, nbset, poly_reliable, cn_sig | `R3dA_nbset_poly` | `R3A_nbset_poly` | `R3_nbset_poly` |
+| elem, nbset, cn_sig | `R4dA_nbset_cn` | `R4A_nbset_cn` | `R4_nbset_cn` |
+| elem, nbset | `R5dA_nbset` | `R5A_nbset` | `R5_nbset` |
+| elem, poly_reliable, cn_sig | `R6dA_elem_poly` | `R6A_elem_poly` | `R6_elem_poly` |
+| elem, cn_sig | `R7dA_elem_cn` | `R7A_elem_cn` | `R7_elem_cn` |
+| elem | `R8dA_elem` | `R8A_elem` | `R8_elem` |
 
 Terminal residues use the signature `__CATCHALL__|<element>` at rung −1.
 
@@ -191,11 +129,9 @@ threshold.
 
 ### 1.7 Net-charge extension (opt-in)
 
-The reference token has no charge field. `tokenizer.charge_policy` (or
-`envtok.with_net_charge(profile, policy, key=...)`) adds one. The profile is
-then named `<profile>+net-charge`, and every other setting of the profile is
-unchanged. The extension is off by default, so `reference-723696d` tokens,
-classes and fingerprints are exactly as before.
+Set `tokenizer.charge_policy` in YAML or call
+`envtok.with_net_charge(profile, policy, key=...)` in Python to enable the
+`+net-charge` profile variant.
 
 | Policy | Charge field |
 |---|---|
@@ -203,27 +139,14 @@ classes and fingerprints are exactly as before.
 | `net_round` | `round(q)` of the record's net charge q, ties to even, sign kept (−1.5 → −2, 2.5 → 2). A tokenised record without a charge fails with reason `missing_charge` |
 | `net_round_zero_if_missing` | as `net_round`, but a record without a charge is treated as neutral and counted as `defaulted` |
 
-**Source.** q is read from the record's scalar metadata under
-`tokenizer.charge_key` (default `charge`): `Atoms.info` for ASE iterables and
-extended XYZ, and key-value pairs or data for ASE databases and OMat24. It must
-be an integer or a float. A string or a boolean fails the record with reason
-`invalid_charge` under both enabled policies, because a present but unusable
-value is a data error, not a missing one. NaN and infinite floats never reach
-the cache (non-finite floats are dropped from metadata), so they count as
-missing. Every site of a record carries the same charge field: it describes
-the cell, not the atom.
+The index reads one cell charge from cached scalar metadata under
+`tokenizer.charge_key` (default `charge`). Strings, booleans and values with magnitude ≥ 2⁵³ fail as
+`invalid_charge`. Metadata ingestion drops non-finite floats, so they count
+as missing. Every site receives the same rounded charge. For example,
+`Fe_0_q-1_Cl-O-O-O_T:4_3_1_2` has charge −1. The parser rejects noncanonical
+forms such as `q+1`, `q01` and `q-0`.
 
-**Token.** The full token gains an eighth field after the moment, written
-`q<charge>` in the interchange string:
-`E_spin_q<charge>_nb_poly_f5_dmin_abin`, for example
-`Fe_0_q-1_Cl-O-O-O_T:4_3_1_2`. The `q` prefix cannot begin a neighbour field,
-because element symbols are capitalised, so the parser recognises the field
-unambiguously. Non-canonical spellings such as `q+1`, `q01` and `q-0` are
-rejected. The signature field `charge` has the same text (`q-1`).
-
-**Ladder.** The net-charge ladder has 12 identity levels × 3 modifier states
-= 36 rungs. Charge joins `R0` and `R1`, and a new identity level `R1q`
-(`drop_charge`, fields elem | spin | nb | poly) sits between `R1` and `R2`:
+The extended ladder has 12 identity levels in each of three modifier states.
 
 | # | Rung | Signature fields |
 |---|---|---|
@@ -234,111 +157,68 @@ rejected. The signature field `charge` has the same text (`q-1`).
 | 12 … 23 | `R0A`, `R1A_drop_f5`, `R1qA_drop_charge`, `R2A_drop_spin` … | the same with `a_bin` only |
 | 24 … 35 | `R0`, `R1_drop_f5`, `R1q_drop_charge`, `R2_drop_spin` … | the same with no modifier |
 
-Charge is the first electronic field to be dropped. It describes the whole
-cell, so most sites of a charged supercell are otherwise bulk-like. A charge
-state supported by at least T records keeps its own classes at `R0` and
-`R1`. A rarer one merges with the other charge states of its environment
-from `R1q` onwards, instead of forcing its records into the cover. The
-presence families are unchanged. A profile whose ladder and charge policy
-disagree (a charge field that no rung uses, or a rung using `charge` without a
-charge policy) is rejected.
+Charge distinguishes classes at the two finest identity levels and drops
+at `R1q`. The four presence families still use their reference fields.
+Use `selection.stratify_by: [charge]` when each charge state needs its own
+complete cover regardless of support.
 
-**Charge field or protected strata.** The two answer different questions.
-`stratify_by: [charge]` (§3) fits and covers every charge state separately,
-so each state is complete against its own classes. The charge field fits
-one set of classes in which charge distinguishes environments only while
-its support allows.
-
-**Resolution and accounting.** The charge is resolved when the token index
-is built, from the metadata cached at tokenisation. Records that fail for a
-missing or invalid charge become `failed`, with a fatal `failures` row
-(stage `charge`), and their sites leave the vocabulary and the incidence.
-Records already failed or excluded keep their own status. The indexed
-`structures` table records `net_charge` (the value found), `charge` (the
-token field) and `charge_source` (`supplied`, `defaulted`, `missing`,
-`invalid`, or `disabled` for profiles without the field) for every record,
-and `envtok inspect` counts a sample by charge source before a large run.
+Charge failures leave the indexed vocabulary and incidence. The `failures`
+table records the stage and reason. Indexed structures retain `net_charge`,
+rounded `charge` and `charge_source` (`supplied`, `defaulted`, `missing`,
+`invalid` or `disabled`). Use `envtok inspect` to sample these sources.
 
 ## 2. Coverage classes
 
-**Eligible pool.** The pool contains the records of the fit split (training
-by default) that have status `ok` and pass the invalid-record policy.
-Failed, excluded, quarantined and held-out records never influence the
-classes.
+Fit on `ok` records in `coverage.split` (default `train`) that pass the
+invalid-site policy. Start with their distinct full tokens.
 
-**Coarsening.** The unresolved vocabulary starts as the full tokens present
-in the pool. For each rung in order, each unresolved token is projected to
-the rung's signature. The support of a signature is the number of distinct
-eligible record IDs that contain at least one unresolved token with that
-signature. Every unresolved token whose signature has support ≥ T is assigned
-to the class `(rung, signature)` and leaves the pool. Tokens still unresolved
-after the last rung join the per-element terminal class, whatever its
-support. Every pool token ends in exactly one class. Class identity is
-`(rung, signature)`. Dense class IDs follow the sort order `(rung, signature)`.
+1. Project each unresolved token to the current rung's signature.
+2. Count the distinct eligible records supplying each signature. Multiple sites
+   or unresolved tokens with the same signature in one record count once.
+3. Assign signatures with support ≥ T to classes keyed by `(rung, signature)`.
+   Remove their tokens before counting support at the next rung.
+4. Assign remaining tokens to their terminal per-element classes regardless of
+   support. Dense class IDs follow sorted `(rung, signature)` order.
 
-**Counting rules.** Atoms are never counted. Two equivalent sites in one
-record contribute one supporting record, and so do two different tokens of
-one record that share a signature. Tokens resolved at an earlier rung never
-support a later rung.
+T is an integer ≥ 2 (upstream `n_coverage + 1` for single coverage). Refit
+from full tokens for each T. The ladder can reintroduce detail, so atom cost
+can rise or fall across a sweep. Held-out tokens use exact lookup in the fitted
+mapping. Unseen tokens count as out of vocabulary.
 
-**Threshold.** T is an integer with T ≥ 2, from `n_coverage + 1` under single
-coverage. Classes are rebuilt from the full tokens for every T. The procedure
-is not nested, so retained atoms need not change monotonically with T; sweep
-T empirically.
-
-**Backends.** Two backends implement the same contract and are tested to be
-identical. `memory` uses NumPy over the compact incidence. `duckdb` runs
-external aggregation over the Parquet incidence and can spill to disk. `auto`
-chooses `duckdb` above 50 million edges.
-
-**Held-out records.** Validation and test tokens are looked up in the frozen
-mapping by exact match. Unseen full tokens are out of vocabulary and never
-modify the classes.
+The `memory` backend counts incidence with NumPy. `duckdb` aggregates Parquet
+on disk. Both implement the same counting rules. `auto` chooses DuckDB above
+50 million incidence edges.
 
 ## 3. Selection (`mode: cover`)
 
-Each record *s* has an atom count `n_s` (its original atom count) and a class
-set `C_s`. Selection seeks a low-cost subset S that covers every class, then
-enforces the presence families:
+The periodic selector covers fitted classes at low total atom cost. It uses
+each record's original atom count and the following default sequence.
 
-1. **User-required records** (`reason=user`).
-2. **Mandatory sole suppliers**: the only record containing some class
-   (`reason=mandatory`).
-3. **Greedy cover**: repeatedly take the record that maximises (newly covered
-   classes) / `n_s`. Ties go to fewer atoms, then to the lower stable rank
-   (`reason=cover`).
-4. **Prune**: visit records largest first (atoms descending, then rank) and
-   remove each record whose classes all remain covered without it. Repeat
-   until nothing changes. User-required records are never removed.
-5. **Repair**, for each presence family in order: while signatures are
-   missing, take the record adding the most missing signatures. Ties go to
-   fewer atoms, then to the lower rank (`reason=repair:<family>`).
-6. Optionally, `prune_after_repair` runs a final prune that preserves both
-   the classes and every presence signature. This step is not part of the
-   reference.
+1. Include `required_records` (`reason=user`) and the sole suppliers of any
+   class (`mandatory`).
+2. Add the record with the most newly covered classes per atom (`cover`).
+   Break ties by fewer atoms, then lower stable rank.
+3. With `prune: true`, visit largest records first, breaking ties by rank.
+   Remove a record if its classes remain covered. Repeat until stable and
+   keep every user-required record.
+4. With `presence_constraints: reference`, repair each family in order.
+   Add the record supplying the most missing signatures, then break ties by
+   fewer atoms and lower rank (`repair:<family>`).
+5. Optional `prune_after_repair` removes records only if classes and all
+   configured presence signatures remain covered.
 
-The stable rank is the position in sorted record-ID order. With
-`tie_break: natoms_then_native_id` it is the sorted native-ID order, which
-reproduces the reference's `ORDER BY mat_id`.
+Stable rank defaults to sorted record-ID order. Use
+`tie_break: natoms_then_native_id` for upstream native-ID ordering.
+The transparent selector rescans candidates with exact fractions. The lazy
+selector uses a heap of upper bounds, rescoring the leading candidate until
+its new key wins. Float64 preserves the exact ordering when
+`max_gain × max_atoms² < 2⁵²`. Larger cases use fractions. Both implement the
+same greedy heuristic.
 
-**Implementations.** The transparent implementation rescans every candidate
-with exact fractions. The lazy implementation keeps a max-heap of stale upper
-bounds and accepts a re-scored entry only when its fresh key beats every
-stored bound. It uses float64 keys when `max_gain · max_atoms² < 2⁵²`, where
-they are provably exact, and fractions otherwise. Both implementations
-produce identical picks. This is a greedy heuristic, not a certificate of
-minimum cost.
-
-**Budget mode.** `mode: budget` is reserved and raises
-`NotImplementedError`. The option `n_coverage > 1` of the reference is not
-exposed, because it counts site multiplicities rather than distinct records.
-
-**Protected strata.** `stratify_by: [keys]` partitions the eligible pool by
-metadata values, then fits and selects within each stratum. The union is
-audited globally, and every stratum must be complete against its own
-classes. Geometry-only selection therefore cannot merge distinct charge
-states or methods. The net-charge token field (§1.7) is the alternative
-when charge should refine the classes rather than partition the pool.
+`stratify_by: [keys]` fits and selects within each metadata stratum. The union
+is audited globally and each stratum against its own fitted classes.
+Periodic `mode: budget` raises `NotImplementedError`. Upstream's
+`n_coverage > 1` counts site multiplicities and is omitted here.
 
 ## 4. Records, adapters and eligibility
 
@@ -394,24 +274,16 @@ Close contacts and large forces are never filtered.
 | classes | index, split, invalid-record policy, stratum, ladder, presence families, T |
 | selection | classes plus every selector setting |
 
-**Cache keys.** The cache key hashes the source, geometry and corpus
-fingerprints, the batch size and neighbour retention. A changed source or
-setting therefore never resumes from an unrelated checkpoint. Each partition
-records the cache fingerprint, and a mismatching partition is rejected.
+The cache key includes source, geometry and corpus fingerprints, batch size
+and neighbour retention. Each partition must match that key. Changing bins
+or the charge field rebuilds the token index from cached measurements and
+metadata. A new threshold reuses that index. Changing the moment policy,
+radii or asymmetry decay length changes the geometry fingerprint. With moments
+disabled, geometry analysis sees zero moments and accepts vector-moment inputs.
 
-**What triggers recomputation.** Changing T reuses everything up to the
-index. Changing bins reuses the raw per-site measurements, which are always
-stored. Enabling, disabling or re-keying the charge field reuses them too:
-the charge comes from the cached metadata. Changing the moment policy repeats
-the geometry pass. With moments disabled, the stored moments are zero,
-noncollinear moments no longer fail a record, and the symmetry analysis sees
-no magnetic moments, so its orbits differ. Changing radii or λ needs the
-image-resolved neighbour vectors, retained when
-`cache_raw_measurements: true`, or else recomputation.
-
-**Token IDs.** Token IDs are ranks of the sorted canonical keys over the
-whole cache, so they never depend on partitioning or scheduling.
-Persistent identity never uses Python's `hash()`.
+Raw site scalars are always stored. `cache_raw_measurements: true` also saves
+image-resolved neighbour vectors. Token IDs follow sorted canonical token keys
+over the entire cache, independent of worker order or partitioning.
 
 ## 6. Output contract
 
@@ -427,35 +299,20 @@ Persistent identity never uses Python's `hash()`.
 | `run.json` | for CLI selections, the resolved configuration, fit threshold and path to the token index used by `report`, `baseline` and `export` |
 | `subset.extxyz` or `.db` | optional export from the original sources |
 
-The audit recomputes coverage from the selected IDs, the cached incidence and
-the frozen mapping with DuckDB SQL. It shares no code with the selector, and
-it audits against the classes fitted on the full eligible pool, never on the
-subset. It reports:
+DuckDB recomputes coverage from selected IDs, cached incidence and the
+full-pool fitted classes independently of the greedy selector. The audit
+includes structure and atom retention, distinct and frequency-weighted token
+coverage, presence by family, resolution loss per rung and held-out vocabulary
+gaps. Diagnostics compare input and selected distributions for composition,
+cell size, geometry, bins, labels and (when enabled) charge. Processing counts
+include failures, fallbacks, missing labels and eligibility under both policies.
 
-- structure and atom retention;
-- class coverage;
-- full-token and frequency-weighted full-token coverage;
-- presence coverage per family;
-- resolution loss per rung, in tokens, atoms and classes;
-- processing quality: statuses, failures and fallbacks, site sources,
-  missing labels and moments, records by charge source (charge profiles),
-  and eligibility under both policies;
-- held-out out-of-vocabulary rates;
-- input and selected distributions: elements, composition, cell size,
-  source, geometry, the CSM, compression and asymmetry bins, net charge
-  (charge profiles), and label summaries.
-
-Exports preserve atom order, cell, periodicity, `info`, arrays and stored
-energy, forces and stress. Every calculator is frozen to a
-`SinglePointCalculator` holding its stored results, so nothing can
-recompute a missing label.
-
-To reopen a periodic CLI run, keep the selection directory and its token
-cache. The CLI rebuilds the classes from the recorded index and settings,
-then reads the selected IDs and their order from `selected_manifest.parquet`.
-Export also retrieves the original source records. The [quick-start
-walkthrough](../examples/quickstart/README.md) shows how to interpret the
-resulting counts.
+Exports retrieve source frames in selection order and preserve atom order,
+cell, periodicity, supported metadata, arrays and stored results. Calculators
+are frozen to their stored values. To reopen a CLI run, keep the selection
+directory and token cache. The CLI refits using the recorded index and settings
+and uses the IDs and order in the saved manifest. Export also needs the source.
+[Worked audit](../examples/quickstart/README.md)
 
 ## 7. Execution
 
@@ -467,37 +324,27 @@ partitions under temporary names and commit them atomically.
 worker. If a worker dies, the pool is recreated and uncommitted batches are
 resubmitted.
 
-DuckDB receives `memory_budget × duckdb_memory_fraction`, leaving the rest
-for Python and NumPy, and spills within `temporary_disk_budget`. Before
-building its incidence, selection estimates its working state and refuses to
-run above `memory_budget`.
+Selection checks its estimated working state against `execution.memory_budget`
+before building incidence. DuckDB receives half that budget by default and
+can spill up to `temporary_disk_budget`. Geometry workers allocate additional
+memory. With `resume: false`, tokenisation refuses existing committed
+partitions. Use a new work directory for a cold run.
 
 ### 7.1 Small acceptance check and historical scale measurements
 
-The default selection benchmark now uses 1,000 synthetic records, 200 possible
-tokens and T=5. Large runs are opt-in. The separate
-[`qualify_periodic.py`](../build_tools/qualify_periodic.py) check exercises the
-full geometry path on 20 generated fixtures through native ASE-LMDB storage.
-Its [recorded result](../examples/quickstart/qualification-results.json) verifies
-serial/two-worker/interrupted-restart agreement, complete coverage and intact
-exports. It is not a real OMat24 measurement. Reported peak RSS covers the parent
-process only and does not certify a total parallel memory bound.
+The default benchmark uses 1,000 synthetic records, 200 possible tokens and T=5.
+A separate [native fixture check](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/quickstart/qualification-results.json)
+exercises geometry, worker agreement, restart and export on 20 synthetic
+structures. Its peak RSS measures the parent process only.
 
-The earlier synthetic measurements below remain historical context; repeating
-them is not a prerequisite for the small acceptance checks.
-
-`build_tools/benchmark_selection.py` builds a synthetic eligible pool with a
-Zipf-like token frequency and 2–30 sites per record. It then times
-coarsening (memory backend) and the full selection (mandatory, greedy,
-prune and four repairs). Measured on a 20-core WSL2 workstation:
+The following earlier runs measured NumPy coarsening and selection on a
+20-core WSL2 workstation. The synthetic pool used Zipf-like token frequencies
+and 2–30 sites per record.
 
 | Records | Edges | Tokens | T | Classes | Coarsen | Select | Peak RSS |
 |---|---|---|---|---|---|---|---|
 | 200,000 | 2.1 M | 19,458 | 50 | 3,345 | 0.8 s | 3.0 s | 0.5 GB |
 | 1,000,000 | 10.7 M | 49,656 | 100 | 6,658 | 4.0 s | 17.6 s | 1.3 GB |
 
-These figures exclude the ChemEnv geometry pass, which dominates the cost of
-real corpora and must be measured on a representative pilot (varied cell
-sizes and distorted structures, not only small ideal cells). For larger
-incidences, use the DuckDB coarsening backend and set `memory_budget` so
-that selection refuses to run before it exceeds the available memory.
+Geometry is excluded from these timings. Measure ChemEnv separately on a
+pilot that reflects the intended cell sizes and distortions.

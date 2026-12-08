@@ -1,15 +1,11 @@
-"""Generate golden reference tokens for the fixture corpus.
+"""Generate golden site tokens and measurements using the pinned reference stack.
 
-Run in the pinned reference environment described in ``README.md``. The output
-records, for every atom of every fixture structure, the token and raw fields
-produced by the vendored reference functions, together with the exact package
-versions and library defaults of the environment that produced them.
+The token fixture includes the reference commit, Python and package versions.
+Run ``introspect_defaults.py`` separately to record effective library defaults.
 
 Usage::
 
-    REF/bin/python build_tools/reference/generate_golden.py \
-        tests/fixtures/corpus.extxyz \
-        tests/fixtures/reference/tokens-723696d.json
+    .ref-venv/bin/python build_tools/reference/generate_golden.py INPUT OUTPUT
 """
 
 import json

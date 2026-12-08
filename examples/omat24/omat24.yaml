@@ -1,5 +1,4 @@
-# Pilot configuration for OMat24 ASE-LMDB shards (resource values illustrative).
-# For the measured 1,024-structure compression example, see compression-demo/README.md.
+# Set the shard path, dataset revision and resources for your cluster.
 # Run from the checkout with: uv run --extra omat24 envtok run --config examples/omat24/omat24.yaml
 schema_version: 1
 source:
@@ -13,24 +12,21 @@ source:
   checksum: stat
 
 corpus:
-  # 'omat24-study' reproduces the reference La-Lu/Ac-Lr exclusion; use
-  # 'general' for other datasets.
+  # Exclude La-Lu and Ac-Lr as in the study.
   preset: omat24-study
   exclude_elements: []
   deduplicate: false
-  invalid_record_policy: reference   # the study's sentinel policy; 'quarantine' for production
+  invalid_record_policy: reference   # Keep records with invalid-site sentinel tokens.
 
 tokenizer:
   profile: reference-723696d
   magnetic_policy: source_abs_round_zero_if_missing
   cache_raw_measurements: true
-  # Opt-in net-charge token field: net_round or net_round_zero_if_missing.
-  # 'disabled' keeps the reference token.
   charge_policy: disabled
   charge_key: charge
 
 coverage:
-  min_structure_support: 100        # a starting comparison value, not a universal constant
+  min_structure_support: 100        # Minimum distinct-record support per signature.
   support_unit: record
   split: train
 

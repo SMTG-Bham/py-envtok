@@ -43,14 +43,12 @@ class MagneticPolicy(enum.StrEnum):
 class ChargePolicy(enum.StrEnum):
     """How the site charge field is derived (an EnvTok extension).
 
-    The reference token has no charge field. When enabled, every site of a
-    record carries the record's net charge, read from a metadata key and
-    rounded to the nearest integer (ties to even), keeping its sign.
+    When enabled, every site carries the signed cell charge rounded to the
+    nearest integer (ties to even). Invalid supplied values fail at indexing.
 
     Attributes:
         DISABLED: No charge field (the reference behaviour).
-        NET_ROUND: ``round(net_charge)``; a tokenised record without a numeric
-            net charge fails at index time with reason ``missing_charge``.
+        NET_ROUND: A missing charge fails with reason ``missing_charge``.
         NET_ROUND_ZERO_IF_MISSING: As ``NET_ROUND``, but a record without a
             net charge is treated as neutral and counted as defaulted.
     """
@@ -298,10 +296,9 @@ def build_net_charge_ladder() -> tuple[Rung, ...]:
 
     The reference ladder with ``charge`` added to ``R0`` and ``R1`` and one
     extra identity level, ``R1q`` (``drop_charge``), between ``R1`` and
-    ``R2``. Every rung from ``R1q`` onwards ignores charge, so a rare
-    charge state is merged with the other charge states of its environment
-    rather than forced into the cover. Use ``stratify_by: [charge]`` when
-    every charge state must be covered separately.
+    ``R2``. Within each modifier pass, rungs from ``R1q`` onwards omit
+    charge. Unresolved tokens can merge across charge states at those rungs.
+    Use ``stratify_by: [charge]`` to cover each state separately.
 
     Returns:
         The ordered rungs.

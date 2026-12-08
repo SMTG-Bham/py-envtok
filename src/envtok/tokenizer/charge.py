@@ -1,27 +1,10 @@
-"""Net charge of a record for the charge token field (an EnvTok extension).
+"""Resolve a structure's net charge from cached metadata at index time.
 
-The reference token has no charge field. A profile with a charge policy adds
-the record's net charge to every site token. The charge is read from the
-record's scalar metadata (ASE ``info``, or an ASE database row's key-value
-pairs) under the profile's ``charge_key``. It is resolved when the token
-index is built, from the metadata cached at tokenisation, so enabling,
-disabling or re-keying the charge field never repeats the geometry pass.
-
-Every record that reached the geometry pass is accounted for:
-
-* ``supplied``: a finite number was found and is rounded into the token.
-* ``defaulted``: no charge was found and the policy treats the record as
-  neutral (``net_round_zero_if_missing``).
-* ``missing``: no charge was found under ``net_round``. The record fails with
-  reason ``missing_charge``.
-* ``invalid``: the value is not a finite number (for example a string or a
-  boolean). The record fails with reason ``invalid_charge`` under every
-  enabled policy: a present but unusable value is a data error, not a
-  missing one.
-* ``disabled``: the profile has no charge field.
-
-A NaN or infinite charge never reaches the cache, because non-finite floats
-are dropped from scalar metadata, so it counts as missing.
+Enabled profiles round the signed charge for each site token. A missing
+value fails under ``net_round`` and defaults to neutral under
+``net_round_zero_if_missing``. Strings, booleans and magnitudes at or above
+2**53 are invalid. Metadata ingestion drops non-finite floats, so those
+arrive as missing. Changing the charge field reuses the geometry cache.
 """
 
 import enum
@@ -32,7 +15,7 @@ from dataclasses import dataclass
 from envtok.profiles import ChargePolicy, Profile
 
 MAX_ABS_CHARGE = 2.0**53
-"""Largest accepted magnitude: beyond it a float no longer holds integers exactly."""
+"""Exclusive upper bound on the magnitude of a supplied charge."""
 
 MISSING_CHARGE = "missing_charge"
 INVALID_CHARGE = "invalid_charge"

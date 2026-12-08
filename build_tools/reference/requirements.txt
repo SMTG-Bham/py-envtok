@@ -1,11 +1,5 @@
-# Pinned reference environment for golden EnvTok fixtures.
-#
-# Versions are copied from envs/envA-chemenv/requirements.txt of
-# em819/omat24-chemenv-subset at commit
-# 723696de2c26584b8a907ef900690c0caf3c7b68 (the environment that produced the
-# reference tokens). Only the packages pymatgen/ASE need for tokenisation are
-# listed; the MPI/HDF5/fairchem stack is not required because the vendored
-# functions run serially on extxyz frames.
+# Serial tokenisation pins from envA-chemenv in em819/omat24-chemenv-subset
+# at 723696de2c26584b8a907ef900690c0caf3c7b68.
 ase==3.25.0
 bibtexparser==1.4.3
 contourpy==1.3.2

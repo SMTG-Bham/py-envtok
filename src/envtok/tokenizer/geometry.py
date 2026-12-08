@@ -1,26 +1,13 @@
-"""Neighbour sets, polyhedra and symmetry reuse for one periodic structure.
+"""Find periodic neighbour sets and polyhedra for the reference profile.
 
-This module ports the geometry functions of the reference tokeniser into
-small, separately testable pieces:
+ChemEnv evaluates both cutoffs (1.4 and 1.7) on the original structure.
+Use the wider set if an added contact has normalised Voronoi weight >= 0.45.
+Match added contacts by element and distance rounded to 0.01 angstrom,
+using the largest weight for each key. All site measurements use the chosen
+image-resolved contacts. CrystalNN can rescue an unassigned environment.
 
-1. Symmetry representatives (:func:`symmetry_representatives`): one site per
-   spglib orbit, falling back to every site when symmetry analysis fails.
-   Geometric results are reused across an orbit; moments never are.
-2. ChemEnv structure environments are built once per structure on the
-   original cell (no refinement, centroid centring, ``csm_wcs_ctwcc``), and
-   read with two ``SimplestChemenvStrategy`` cutoffs (1.4 and 1.7).
-3. Per site, the wider neighbour set is adopted only when a contact it adds has
-   a normalised Voronoi solid-angle weight >= 0.45
-   (:meth:`GeometryEngine.select_neighbour_set`). Added contacts are compared
-   as in the reference: a multiset of (element, distance rounded to 0.01 A),
-   weighted by the largest Voronoi weight of a matching key.
-4. The descriptor (:meth:`GeometryEngine.describe_site`) takes the ChemEnv
-   geometry and CSM, or recovers the neighbour set with CrystalNN and labels
-   it ``UNKNOWN:<cn>``, or marks the site invalid.
-
-Every contact keeps its periodic image, so distinct images of one atom are
-distinct contacts. The neighbour composition, geometry and raw measurements of
-a site are always computed from the same chosen neighbour set.
+Sites in a symmetry orbit share geometry and retain individual moments.
+If orbit detection fails, analyse every site.
 
 Adapted from em819/omat24-chemenv-subset@723696d (MIT License, Copyright (c)
 2026 Evgeny Moerman; see LICENSES/omat24-chemenv-subset-MIT.txt).

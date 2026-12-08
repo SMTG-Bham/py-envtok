@@ -1,17 +1,9 @@
-"""Run a small periodic pipeline check through a native ASE-LMDB source.
+"""Check serial, parallel and resumed tokenisation through native ASE-LMDB.
 
-By default, the 20 generated reference fixtures are written to a temporary
-LMDB shard. This checks real ChemEnv execution, serial/parallel agreement,
-interrupted-run recovery, independent coverage and exported labels. It is an
-engineering check, not real OMat24 or downstream model qualification.
-
-Usage::
-
-    uv run python build_tools/qualify_periodic.py
-    uv run python build_tools/qualify_periodic.py --source small.aselmdb --revision v1
-
-User-supplied sources are read in place and limited to 100 records by default.
-Only the JSON report survives; temporary caches and exports are removed.
+The default source contains 20 generated structures. Use ``--source`` and
+``--revision`` for an existing shard (default limit 100 records). The check
+audits coverage and compares exported labels and geometry. It keeps a JSON
+report and removes temporary caches and exports.
 """
 
 import argparse

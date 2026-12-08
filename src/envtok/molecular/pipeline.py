@@ -280,7 +280,7 @@ def audit_selection(
 
 
 class MolecularPipeline:
-    """Run finite-molecule stages without changing the periodic reference profile."""
+    """Prepare, select, audit and export finite-molecule configurations."""
 
     def __init__(
         self, config: str | Path | Mapping[str, Any] | MolecularConfig
@@ -521,7 +521,7 @@ class MolecularPipeline:
             _write_json(self.directory / "splits.json", report["split_manifest"])
 
     def ingest(self) -> PreparedRecords:
-        """Materialise full prepared records for callers that request them."""
+        """Return full prepared records. Use ``prepare()`` for a compact report."""
         self._check_source()
         start = time.perf_counter()
         prepared = prepare_records(

@@ -1,12 +1,9 @@
-"""Columnar molecular target manifests with digest-checked tables.
+"""Store frozen molecular targets and verify them against their digests.
 
-A run's ``targets.json`` is a small manifest. It records the SHA-256 digest of
-each table under ``targets/``, which hold the frozen hierarchy, the incidence,
-the geometry regions and the overflow environments as Parquet tables and a
-NumPy array of prototype descriptor row IDs. Tokens are stored once, in a
-sorted vocabulary, and referenced by position.
-Consumers can read only the tables they need. Runs written before
-``molecular_v1.6`` hold everything in ``targets.json`` and are still read.
+The manifest indexes tables for vocabulary, incidence, hierarchy, regions
+and overflow. New pipeline runs store prototype descriptor row IDs. Readers
+also accept earlier vector arrays and inline JSON targets. Audits load only
+the tables they need.
 """
 
 from __future__ import annotations

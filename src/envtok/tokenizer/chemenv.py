@@ -1,25 +1,10 @@
-"""Batched continuous symmetry measures for ChemEnv's separation-plane search.
+"""Batch continuous symmetry measures for ChemEnv's separation-plane search.
 
-pymatgen's ``LocalGeometryFinder`` scores every candidate ordering of a local
-environment against a model polyhedron in its own call to ``symmetry_measure``:
-a least-squares rotation from a 3x3 SVD, a scale and a sum of squares over a
-few points. With the reference profile that is about 4,700 calls per site, and
-most of their cost is per-call overhead rather than arithmetic.
-
-:class:`BatchedLocalGeometryFinder` scores all orderings of one separation
-plane as stacked arrays. Each ordering still goes through the same BLAS and
-LAPACK routines, on the same memory layout, as pymatgen's per-call code: the
-stacked matrix products and SVD call them once per ordering, and every sum is
-the same BLAS dot product over equally aligned data. Symmetry measures, scales
-and rotations are therefore bit-for-bit identical, and so are the environments
-and tokens. This was checked with NumPy's bundled OpenBLAS on x86-64 under its
-default, Sandy Bridge and generic kernels.
-
-The override mirrors pymatgen source that may change between releases, and
-relies on BLAS kernels summing the same way, so :func:`make_finder` uses it
-only when that source is exactly the source it was checked against and the
-batched measures equal pymatgen's on this machine; otherwise it returns
-pymatgen's own finder.
+Score candidate neighbour orderings as stacked arrays with the same memory
+alignment, dot products and SVD as pymatgen's per-ordering routine.
+:func:`make_finder` enables batching only when the upstream source digest
+matches and a local numerical check reproduces pymatgen's results exactly.
+Otherwise it returns the upstream finder.
 
 The ordering set-up in ``BatchedLocalGeometryFinder`` is adapted from
 pymatgen (MIT License, Copyright (c) 2011-2012 MIT & The Regents of the

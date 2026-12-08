@@ -1,10 +1,8 @@
-"""Versioned YAML configuration (schema 1).
+"""Load periodic YAML configurations using schema version 1.
 
-Every section is optional except ``source``; unknown keys are rejected so a
-misspelt setting can never be silently ignored. Relative paths are resolved
-against the configuration file's directory. ``resolved()`` returns the full
-configuration with every default filled in, which is written as
-``config.resolved.yaml`` next to each selection.
+Require ``schema_version`` and ``source``, reject unknown keys and resolve
+relative paths from the YAML directory. The saved ``config.resolved.yaml``
+records the settings with defaults applied.
 """
 
 from collections.abc import Mapping

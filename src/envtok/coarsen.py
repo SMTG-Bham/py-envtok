@@ -1,24 +1,9 @@
-"""Exact coverage classes: coarsen full tokens by distinct-record support.
+"""Fit periodic coverage classes by distinct-record support.
 
-The unresolved vocabulary starts as the full tokens present in the frozen
-eligible pool (records of the fit split that are eligible under the invalid
-record policy). For each rung, every unresolved token is projected to the
-rung's signature, and
-
-    support(signature) = number of distinct eligible records containing at
-                         least one unresolved token with that signature.
-
-Every unresolved token whose signature reaches ``T`` is assigned to the class
-``(rung, signature)`` and leaves the pool; already-resolved tokens never
-support a later rung. Tokens left after the last rung join a per-element
-terminal class (signature ``__CATCHALL__|<element>``, rung -1) whatever its
-support. Every pool token ends in exactly one class. Atoms are never counted:
-two equivalent sites in one record contribute one supporting record.
-
-Two backends implement the same contract: ``memory`` (NumPy over the compact
-incidence) and ``duckdb`` (external aggregation over the Parquet incidence).
-Records outside the fit split, and failed, excluded or quarantined records,
-never influence the classes.
+At each rung, count the eligible training records supplying each unresolved
+signature. Assign tokens with support at least T to their (rung, signature)
+class before projecting the remaining tokens. Residues join the per-element
+catchall at rung -1. NumPy and DuckDB implement the same counting rules.
 """
 
 from __future__ import annotations

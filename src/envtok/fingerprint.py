@@ -1,22 +1,10 @@
-"""Canonical hashing and the layered cache fingerprints.
+"""Hash canonical stage inputs to identify reusable periodic caches.
 
-Every persisted stage records the fingerprint of everything that determines
-its content, so a cache is reused only when it is still valid:
-
-* **source**: adapter kind, file identities (size, mtime, optional SHA-256)
-  and record options.
-* **geometry**: neighbour, polyhedron and symmetry settings, the radius table,
-  the asymmetry decay length, the moment policy and backend library versions.
-* **corpus**: element exclusions applied before geometry.
-* **token**: geometry fingerprint plus bins, moment policy and, when enabled,
-  the charge policy and key.
-* **classes/selection**: token fingerprint plus eligibility, ladder, T,
-  constraints, cost and tie policy (see :mod:`envtok.coarsen`).
-
-Changing T never repeats geometry; changing bins or the charge field reuses
-raw measurements. Changing the moment policy repeats geometry: moments decide
-which records pass validation and feed the magnetic symmetry analysis.
-Python's process-randomised ``hash()`` is never used for persistent identity.
+Geometry depends on neighbour and symmetry settings, radii, asymmetry decay,
+moment policy and backend versions. Token bins and the optional charge field
+can reuse per-site measurements. Threshold and selector changes reuse the
+token index. Source identity and pre-geometry exclusions enter the cache key
+in :mod:`envtok.store.cache`.
 """
 
 import dataclasses

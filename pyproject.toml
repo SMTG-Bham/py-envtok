@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "py-envtok"
 version = "1.1.0"
-description = "Python toolkit for selecting compact subsets of atomistic datasets and auditing local chemical-environment coverage."
+description = "Select whole atomistic structures and audit their local chemical-environment coverage."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = "MIT"

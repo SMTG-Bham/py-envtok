@@ -1,12 +1,9 @@
 # Reference environment and golden fixtures
 
-EnvTok's `reference-723696d` profile reproduces the tokeniser in
-[`em819/omat24-chemenv-subset`](https://github.com/em819/omat24-chemenv-subset)
-at commit `723696de2c26584b8a907ef900690c0caf3c7b68`. The golden fixtures in
-`tests/fixtures/reference/` come from the reference code running in that
-commit's own pinned dependency set (`envs/envA-chemenv`: Python 3.10.13,
-ASE 3.25.0, pymatgen 2025.6.14). They do not come from the modern stack under
-test.
+Generate golden tokens from upstream commit
+`723696de2c26584b8a907ef900690c0caf3c7b68` in its pinned Python 3.10.13
+environment. Tests compare the package against those saved tokens and defaults.
+[Reference implementation](https://github.com/em819/omat24-chemenv-subset/tree/723696de2c26584b8a907ef900690c0caf3c7b68)
 
 | File | Role |
 |---|---|
@@ -17,8 +14,7 @@ test.
 
 ## Regenerating
 
-These commands use [uv](https://docs.astral.sh/uv/). Run them from the
-repository root:
+Run from the repository root with uv.
 
 ```bash
 uv run python build_tools/make_fixture_corpus.py
@@ -28,10 +24,8 @@ uv pip install --python .ref-venv/bin/python -r build_tools/reference/requiremen
 .ref-venv/bin/python build_tools/reference/introspect_defaults.py > tests/fixtures/reference/defaults-723696d.json
 ```
 
-The golden JSON records the full `pip freeze` of the generating environment.
-Compare `introspect_defaults.py` output from the development environment with
-`defaults-723696d.json`. Any difference must either be frozen in
-`envtok.profiles.reference` or recorded in `docs/discrepancies.md`.
-
-The vendored file is excluded from Ruff so that it stays byte-identical to
-upstream.
+The token fixture records the generating environment's package versions.
+Compare effective defaults on the development stack with the saved defaults.
+Freeze any relied-on difference in `envtok.profiles.reference` or document it
+in the [discrepancy log](../../docs/discrepancies.md). Ruff excludes the vendored
+file so formatting preserves the upstream functions.

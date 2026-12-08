@@ -46,8 +46,8 @@ class Corpus:
         """Build a corpus from a configuration file or mapping.
 
         Args:
-            source: Path to a YAML configuration, or a mapping with ``source``
-                and optional ``corpus`` sections.
+            source: Periodic YAML path or mapping with ``schema_version: 1``,
+                a ``source`` section and optional corpus settings.
 
         Returns:
             The corpus.

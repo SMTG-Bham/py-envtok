@@ -381,7 +381,7 @@ def load_selection(directory: str | Path) -> tuple[Pipeline, SelectionResult]:
 
 
 def random_baselines(directory: str | Path, seeds: Sequence[int]) -> Path:
-    """Draw equal-atom random subsets and audit them against the same classes.
+    """Draw random subsets up to the selected atom count and audit coverage.
 
     Args:
         directory: A selection directory; its atom total is the budget.

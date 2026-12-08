@@ -1,16 +1,10 @@
-"""Columnar molecular feature caches.
+"""Store and verify columnar molecular features.
 
-A feature cache holds every candidate descriptor in one float32
-``descriptors.npy``, records in order, and each record's metadata in
-``records.parquet``. Token signatures are stored once in
-``signatures.parquet``, whose row order numbers the tokens that records refer
-to. ``features.json`` records the digest of each file and ``commit.json``,
-written last, the digest of ``features.json``.
-
-Descriptors are hashed as they are written, so a new cache is not read back.
-Loaded features share one string per token and one tuple per distinct token
-path, and read signatures only when one is first looked up. Caches written
-before ``molecular_v1.6`` are still read.
+Rows of ``records.parquet`` index the float32 descriptor array and refer to
+tokens by row in ``signatures.parquet``. Readers share token paths and load
+signatures on demand. Writers hash files as they go, save the digests in
+``features.json` and commit that manifest's digest last. Readers also
+support the older JSON and NPZ layouts.
 """
 
 from __future__ import annotations

@@ -7,7 +7,7 @@ achieved and the geometry regions represented by the selected molecules.
 
 ## Run the engineering example
 
-From the repository root, run the [bundled configuration](../examples/molecular/config.yaml)
+From the repository root, run the [bundled configuration](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/config.yaml)
 on 22 synthetic molecular configurations. The fixture includes known charge
 and multiplicity, supplied graphs, distortions and a water-dimer separation
 scan. Its energy and force labels come from a toy function.
@@ -16,17 +16,14 @@ scan. Its energy and force labels come from a toy function.
 uv run --extra molecular envtok run --config examples/molecular/config.yaml
 ```
 
-Outputs are written beneath `runs/molecular/molecular-<fingerprint>/`. The YAML
-source and work-directory paths are relative to the YAML file. To exercise the
-pipeline without the molecular optional dependencies, set
-`geometry.backend: radial` and retain
-`chemistry.allow_validated_perception: false`. This descriptor is a continuous
-element-resolved radial density, which is angle-blind; it is an engineering
-alternative, not SOAP.
+Open the printed directory under `runs/molecular/`. Paths in the YAML resolve
+relative to its location. For a base installation use `geometry.backend: radial`
+and `chemistry.allow_validated_perception: false`. The radial descriptor
+measures element-resolved distances and discards angular information.
 
 ## Read a budgeted run
 
-The [OMol25 sample](../examples/molecular/omol/README.md) contains 29 training
+The [OMol25 sample](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/README.md) contains 29 training
 configurations and 650 atoms. Its configuration sets `selection.mode: budget`
 and `atom_fraction: 0.25`. A fractional ceiling is rounded down after grouping,
 deduplication and training-split assignment. For a fixed ceiling, replace
@@ -47,18 +44,16 @@ Open `coverage.json` in the printed selection directory.
 | `nearest_selected_distances` | The distance audit compares source descriptors to selected environments in the same fitted class. Read `p95` alongside `sample_count` and `missing_class_count`. |
 
 To study geometry resolution at a larger scale, the [512-configuration
-example](../examples/molecular/omol/compression-demo/README.md) compares two
+example](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/compression-demo/README.md) compares two
 prototype caps on the same source descriptors.
 
 ## Data contract
 
 ### Configure an extended XYZ source
 
-For a file with custom state and label names, save a YAML file beside the
-source. In this example each frame stores its energy in `Atoms.info["E"]`,
-its force vectors in `Atoms.arrays["F"]`, and its charge and multiplicity
-in the scalar metadata fields `charge` and `mult`. Set the namespace to
-the calculation method used for those labels.
+Set `source.label_namespace` to the reference method. This example reads energy
+from frame metadata `E`, forces from the atom array `F`, and charge and spin
+from `charge` and `mult`. Save the YAML next to the source.
 
 ```yaml
 profile: molecular_v1
@@ -78,12 +73,9 @@ state:
   multiplicity_key: mult
 ```
 
-The molecular adapter reads plain or compressed extended XYZ. For energy and
-forces already stored in an ASE calculator in eV and eV/Å, the default source
-and unit mappings apply. With custom mappings, `calc:`, `info:` and `arrays:`
-select stored calculator results, frame metadata and per-atom arrays,
-respectively. A frame's own `label_namespace` takes precedence over the
-configured default.
+The adapter accepts plain and compressed extended XYZ. Defaults read ASE
+calculator energies in eV and forces in eV/Å. Use `calc:`, `info:` or `arrays:`
+to map other stored labels. A frame's own label namespace overrides the default.
 
 ### Use the Python API
 
@@ -115,46 +107,31 @@ print(len(prepared.candidates), len(prepared.exclusions))
 
 ### State, labels and splits
 
-The default charge and multiplicity keys are
-`total_charge` and `spin_multiplicity`. Positive total charge means removed
-electrons; multiplicity is the intended molecular value, conventionally 2S+1.
-Neither value is inferred from partial charges or site magnetic moments.
+The protected state is `(label_namespace, total_charge, spin_multiplicity,
+electronic_state_id)`. Positive total charge denotes removed electrons.
+Multiplicity is the supplied molecular value (2S+1). Map these fields
+explicitly when source names differ. Partial charges and site magnetic moments
+cannot supply them.
 
-The protected state key is `(label_namespace, total_charge, spin_multiplicity,
-electronic_state_id)`. Unknown values remain `None`, occupy separate targets,
-and are reported. `state.unknown_policy: reject` excludes records missing
-charge or multiplicity. The electronic state ID is optional. With the
-standard `strict_training_export: true`, export requires known charge and
-multiplicity. Validation rejects malformed coordinates, periodic records,
-invalid state metadata and invalid labels; graph perception failure alone uses
-the geometry fallback.
+Missing state fields remain unknown and distinct. The electronic state ID is
+optional. Set `state.unknown_policy: reject` to exclude missing charge or
+multiplicity during ingestion. Strict training export (the default) requires
+both. Set `state.strict_training_export: false` to preserve unknowns on export.
 
-Labels are normalized to eV and eV/angstrom with original units retained. The
-adapter and exporter preserve original atom ordering, source positions, supported
-per-atom arrays and JSON metadata, stored calculator results, source locators and
-selected IDs. Custom labels need explicit source and unit mappings when they
-are to participate in normalized-label validation. Export does not run a live
-calculator. Arrays that cannot be represented faithfully in the extended XYZ
-writer, including string columns containing whitespace and reserved `pos` or
-`species` arrays, cause an error before replacing an existing output file.
-Set `state.strict_training_export: false` to export selected records with
-unknown charge or multiplicity. Permissive export preserves these unknowns
-even if the source also contains an unrelated canonical-looking state key.
+Validation rejects malformed coordinates, periodic structures and invalid
+states or labels. Mapped energies and forces are normalised to eV and eV/Å
+with original units recorded. Export preserves source atom order, positions,
+constraints, supported arrays, JSON metadata and stored calculator results.
+An unrepresentable XYZ array, such as a string column containing whitespace
+or a reserved `pos` or `species` array, fails before the output is replaced.
 
-Official source `split` assignments are preserved. Development validation can
-be made only within training records with `split.validation_fraction`. Related
-families, trajectories, reaction families, scans and matched state pairs are
-grouped before assignment; grouping retains aliases from records removed by
-deduplication. Missing/conflicting grouping information is reported.
-Only the deduplicated candidate training pool fits species vocabularies,
-chemical supports and geometric prototypes.
-
-Deduplication compares exact species/geometry/state/boundary conditions and
-relevant external metadata within a split and label namespace. Label or graph
-conflicts are retained and reported, not averaged or silently merged. The same
-geometry at another charge, spin or reference level is a distinct calculation.
-Cross-split duplicate warnings do
-not silently modify official partitions.
+Official splits take precedence. `split.validation_fraction` creates a grouped
+development split within training. Family, trajectory, scan, reaction and
+matched-state links include aliases from deduplication. Group uncertainty and
+cross-split duplicates are reported. Deduplication compares exact geometry,
+species, boundary conditions, state and relevant metadata within each split
+and method. Label or graph conflicts keep both records. Only deduplicated
+training candidates fit vocabularies, supports and prototypes.
 
 ## Supplied graphs and fallback
 
@@ -172,89 +149,69 @@ atoms.info["graph"] = {
 }
 ```
 
-Endpoints are zero-based indices into the original atom order. Bond types are
-`single`, `double`, `triple`, `aromatic` or their numeric equivalents
-`1`, `2`, `3`, `1.5`. An optional fourth bond entry records stereochemistry.
-All per-atom lists have the original atom count; omitted chemical fields are
-unknown. Ring membership and aromaticity can be derived from the supplied
-connectivity/bond types when their flags are omitted. Formal charges and radical
-counts are never inferred by the supplied-graph parser.
+Index bonds in original atom order, including explicit hydrogens. Use
+`single`, `double`, `triple`, `aromatic` or `1`, `2`, `3`, `1.5`.
+An optional fourth entry specifies bond stereochemistry. Atom-indexed lists
+must match the atom count. Remap them and the endpoints together when
+permuting atoms. Use order-independent stereochemistry such as R/S or E/Z.
+Connectivity and bond types can supply ring and aromatic flags. Missing
+formal charges and radical counts remain unknown.
 
-Use atom-order-independent stereochemical categories such as R/S and E/Z.
-Raw clockwise/counterclockwise tags depend on neighbour ordering and must be
-mapped by the source adapter before use. When permuting atoms, remap bond
-endpoints and every atom-indexed field together. Supply all explicit hydrogens
-present in the calculation. Missing hydrogens are not synthesized.
+Rooted induced subgraphs start at radius two. The package checks token digests
+against canonical signatures and reduces radius during coarsening while
+protecting state and known central charge/radicals. Missing, malformed or
+ambiguous graphs use a separate token channel based on central species,
+available charge/radicals, neighbour composition and distance bins. Fallback
+tokens can cover only fallback targets.
 
-The graph channel serializes canonical rooted induced subgraphs, initially at
-radius two. A deterministic digest is checked against each complete serialized
-signature. Coarsening reduces radius and retains the protected state and central
-known formal-charge/radical fields. It does not use folded fingerprint bits as
-exact chemical identifiers.
-
-`graph_status: ambiguous`, missing graphs or malformed graphs use an independent
-fallback channel containing central species, available central charge/radical
-fields, neighbour composition and distance bins. Geometric proximity does not
-become a chemical bond. A fallback token cannot cover a graph token.
-
-RDKit perception is opt-in through `allow_validated_perception: true`. The first
-implementation restricts perception to integral known charge, singlets, and a
-small main-group vocabulary (H, B, C, N, O, F, Si, P, S, Cl, Br, I). It passes the
-known charge and uses charged-fragment assignments. Unsupported states,
-inferred radicals or failed perception use the fallback. This conservative
-restriction is not a claim that RDKit cannot represent those states. Install the
-`molecular` extra (`py-envtok[molecular]`) before enabling perception.
+With the molecular extra installed, `chemistry.allow_validated_perception: true`
+enables RDKit perception for singlets with known integral charge and elements
+H, B, C, N, O, F, Si, P, S, Cl, Br or I. Perception uses the supplied total
+charge. Unsupported states, inferred radicals or failed perception use fallback.
 
 ## Geometry and safeguards
 
-SOAP uses DScribe with `periodic=False`, `average="off"` and one descriptor per
-original atom. Pilot settings are a 5 angstrom cutoff, `n_max=4`, `l_max=4` and
-`sigma=0.5` angstrom. Nonzero descriptors are normalized and cached in float32;
-zero vectors remain explicitly reported. Set the species vocabulary for each
-run or let the candidate training pool establish it. Compare cutoff and
-resolution choices in development validation before scientific use.
+DScribe computes one nonperiodic SOAP descriptor per atom with averaging off.
+Defaults are a 5 Å cutoff, `n_max=4`, `l_max=4` and `sigma=0.5` Å.
+Nonzero vectors are normalised and cached in float32. Specify the species
+vocabulary or fit it on training candidates.
 
-Supplied metadata can add mandatory whole-configuration safeguards:
+Two optional metadata fields protect whole-configuration geometry.
 
-- `fragment_ids`: one string or integer per atom, stored in `Atoms.info` or a
-  per-atom array. Fragment-pair minimum separations are binned independently of
-  the local descriptor cutoff, with a default 1 angstrom width.
-- `torsions`: a list such as
+- Supply one string or integer `fragment_ids` entry per atom in `Atoms.info`
+  or a per-atom array. Each fragment pair's minimum separation is binned in
+  1 Å intervals by default, independently of the local descriptor cutoff.
+- Supply `torsions` as, for example,
   `[{"id": "central-bond", "atoms": [0, 1, 2, 3], "symmetry": 1}]`.
-  A stable `family_id` and corresponding torsion IDs are required. Angles are
-  periodic, with default 30-degree bins; `symmetry` specifies equivalent repeats
-  per full turn. Source adapters must establish equivalent atom permutations.
-  Undefined torsions are errors, rather than silently dropped safeguards.
+  Use a stable `family_id` and torsion ID, remapping equivalent atoms in the
+  adapter. Angles wrap at the repeat period set by `symmetry` and use 30°
+  bins by default. Undefined torsions raise an error.
 
-The hierarchy counts distinct configurations and reports distinct family support.
-`min_source_support`, `min_selected_representatives`, and
-`prototype_region_radius` are independent controls. Rare valid classes are
-protected by default; `hierarchy.rare_policy: optional` explicitly reports them
-as optional targets. Repeated equivalent atoms do not satisfy a requirement for
-multiple selected configurations.
+`hierarchy.min_source_support` counts distinct source configurations.
+`hierarchy.min_selected_representatives` sets the number of distinct selected
+witnesses. Rare classes are protected by default. Use
+`hierarchy.rare_policy: optional` to report them as optional.
 
-Geometry refinement uses deterministic family-balanced reservoirs, bounded
-farthest-point prototypes and radius-limited assignments within compatible
-chemical/state classes. An environment outside every prototype radius is
-reported as overflow; selecting one overflow does not claim to cover every
-other overflow. The independent nearest-selected distance audit describes
-actual selected environments, rather than treating prototype membership as an
-accuracy guarantee.
+Within each fitted class, refinement samples a family-balanced reservoir and
+chooses farthest-point prototypes. `selection.prototype_region_radius` limits
+which sites can join each region. Read the overflow count alongside distances
+to actual selected environments. A budgeted selection with unmet mandatory
+targets establishes only what the heuristic achieved at that cost.
 
 ## Commands, restart and outputs
 
-All stages accept `--config` and `profile: molecular_v1`:
+Run these stages with `--config` pointing to a `profile: molecular_v1` YAML.
 
 | Command | Output or effect |
 | --- | --- |
-| `ingest`, `split` | Both validate, group and deduplicate the full source and write `ingestion.json` and `splits.json`. Molecular `inspect` also runs this stage over the full file, even with `--sample`. |
+| `ingest`, `split` | Validate, group and deduplicate the full source. Write `ingestion.json` and `splits.json`. Molecular `inspect` does the same even with `--sample`. |
 | `featurize` | Compute or reuse checked local descriptor arrays and token signatures. |
-| `build-targets` | Fit protected hierarchy and geometric regions; write incidence. |
+| `build-targets` | Fit the hierarchy and geometry regions and save their incidence. |
 | `select` | Select, audit, and write selected IDs and the source manifest. |
 | `audit` | Audit existing IDs against saved mandatory targets and the hard budget. |
 | `export` | Audit and export the original selected configurations. |
 | `run` | Select, audit and optionally export. |
-| `benchmark` | Produce selector comparisons; these are diagnostic, not model accuracy. |
+| `benchmark` | Compare target coverage and cost for random, token-only and combined selection. |
 
 `benchmark` defaults to the three selectors at `--fractions 0.25 --seeds 0`,
 with the full training pool included once as a separate control. To opt into a
@@ -278,143 +235,73 @@ uv run --extra molecular envtok report --run "$run_dir"
 uv run --extra molecular envtok export --run "$run_dir" --output "$run_dir/subset.extxyz"
 ```
 
-These commands use `MolecularPipeline.load_run`. The supplied run directory is
-authoritative, including after moving it. Loading verifies the saved configuration
-and software lock against its fingerprint, the original source against its
-content digest, and the frozen target manifest against its saved digest. Audits
-count the current selected IDs against those frozen targets without refitting
-the hierarchy or prototypes. A changed runtime is reported through
-`software_environment_matches_selection`; it does not select another run.
+Loading uses the supplied run directory, even after a move. It verifies the
+saved configuration and software lock against the fingerprint, the source
+against its digest, and the frozen targets against their manifest. Audits count
+the current `selected_ids.txt` against those targets. A runtime change appears
+in `software_environment_matches_selection`.
 
-Every stage also checks that the source is unchanged. `select()` and `export()`
-hash it in full. Between them, the source is hashed again whenever its size,
-modification time, change time or inode differs from the last verified hash;
-otherwise the unchanged stat signature stands in for the hash. Because file
-timestamps are coarse, a signature is trusted only when the source had been
-unchanged for two seconds before that verification. An edit that keeps all
-four fields, which an ordinary write to a settled file cannot do, is caught at
-the next full hash. On network file systems that cache attributes, a change may
-likewise only be seen at the next full hash.
-
-The resolved source and feature-cache paths are absolute. Moving only the run
-directory does not move its source or rewrite those paths. The original source
-must remain available and unchanged. If the saved feature cache is unavailable,
-coverage and budget auditing continue, while `geometry_audit_status` is
-`unavailable_feature_cache` and nearest-selected distances are unavailable.
-When features are present, their metadata and descriptor-array digests are
-checked; corrupt or changed cached content is rejected rather than recomputed
-as part of the audit.
+Source and feature paths in a saved run are absolute. The original source must
+remain accessible. Selection and export rehash it in full. Intermediate stages
+reuse a verified size, mtime, ctime and inode only for a file settled for two
+seconds. Cached filesystem attributes can delay detection until the next full
+hash.
 
 ### Feature cache and target tables
 
-The feature cache stores every candidate descriptor as one uncompressed float32
-array, `descriptors.npy`, with records in the order of `records.parquet`. That
-table holds each record's metadata, and its token hierarchy as integer token
-IDs; `signatures.parquet` holds each token's signature once, and its row order
-numbers the tokens. `features.json` records the SHA-256 digest of each file,
-and `commit.json`, written last, records the digest of `features.json`.
-Featurisation writes and hashes each record's descriptor rows as they are
-produced, so a new cache is not read back, and later stages read
-memory-mapped views of the descriptors rather than holding them in memory.
-Loaded features share one string per token and one tuple per distinct token
-path, and a record's signatures are read from the table only when one is first
-looked up. Geometry regions and the nearest-selected audit take the descriptor
-array directly and convert it to float64 in small chunks, so no class is held in
-float64 at once.
+| File | What it stores |
+|---|---|
+| `descriptors.npy` | One memory-mapped float32 array in candidate order. Geometry operations convert bounded chunks to float64. |
+| `records.parquet`, `signatures.parquet` | Record metadata and hierarchies as integer token IDs, plus one signature per token. |
+| `features.json`, `commit.json` | File digests and the final commit marker. Keep files immutable while memory-mapped views are open. |
+| `targets.json`, `targets/` | Digests and tables for vocabulary, hierarchy, incidence, requirements, geometry and overflow. `atom_classes.npy` maps descriptor rows to classes. |
 
-A run's `targets.json` records the digests of the frozen tables under
-`targets/`. Parquet tables store the sorted token vocabulary, incidence,
-regions, hierarchy, classes, requirements, geometry classes and overflow.
-`prototype_rows.npy` stores the prototype row IDs as int64 values and
-`atom_classes.npy` stores each descriptor row's fitted class. Every table is
-checked against its digest when the targets are opened. The audit reads only
-the incidence, requirements, atom classes and overflow count, and from the
-feature cache only record IDs, row counts, graph statuses and the descriptors.
-Token signatures are kept in the feature cache only.
+In `molecular_v1.8`, `prototype_rows.npy` stores descriptor row IDs. Reading
+one entry in the `prototypes` mapping reconstructs that class's read-only
+float64 vectors from the matching feature cache. Missing or changed features
+raise `StaleCacheError` on vector access. With a missing cache, saved-run
+coverage, budget audit and export still work. The distance audit reports
+`geometry_audit_status: unavailable_feature_cache`. Corrupt cached content
+fails verification. Older runs remain readable with vector or JSON targets,
+JSON feature metadata, or NPZ descriptors.
 
-In new `molecular_v1.8` runs, `build_targets()` returns geometry regions whose
-`prototypes` mapping reconstructs one class's read-only float64 vectors on
-access. The class keys are available from the targets. Reading the vectors
-requires the matching feature cache and raises `StaleCacheError` if it is
-missing or changed. Coverage auditing and export remain available when that
-cache is missing.
-
-Saved runs with `prototypes.npy` or JSON targets continue to load their
-prototype vectors from the target files. Older feature caches with JSON record
-metadata or `descriptors.npz` are still readable when auditing or exporting a
-saved run.
-Because descriptors are memory-mapped, do not edit cache files while a pipeline
-is using them: their digests are checked when they are loaded, not on every
-access.
-
-For new runs, configuration/source/software fingerprints address output
-directories. Descriptor arrays can be reused across selection settings; source,
-state mappings, representation settings/version and recorded software changes
-use another feature cache. Repeating deterministic stages preserves selected
-IDs. Set `execution.resume: false` in a new run configuration to recompute
-features. The pilot runs on a single machine. Preparation reads one frame at
-a time and keeps compact metadata for grouping, deduplication and split
-assignment. Featurisation rereads candidates in record-ID order and keeps
-only the frames it is processing or has queued. For compressed input it
-temporarily stages an uncompressed copy in the run directory, then releases
-that disk space when featurisation finishes. Target fitting, selection and
-audit use compact candidate metadata and in-memory incidence.
-
-In Python, `prepare()` returns the compact ingestion report. Use `ingest()`
-when you need full records in memory. Export reads the selected frames in
-selection order from the verified source. Indexed plain files yield one
-frame at a time. Sequential compressed files buffer selected frames during a
-filtered pass so export can restore their selection order.
-
-On a saved run, audit can rebuild the candidate metadata in a pass over the
-source using the recorded split assignments. If the split manifest is missing
-or fails verification, the pipeline repeats preparation from the source.
+Feature reuse depends on source content and settings for state, splits,
+representations, reproducibility and software. Changing selection settings
+reuses compatible features. `execution.resume: false` recomputes them for a
+new run. Saved-run audit can stream candidate metadata from the source using
+verified splits or repeat preparation if the split manifest fails verification.
 
 ### Workers and memory
 
-Featurisation can run in local worker processes. Set `execution.workers` to
-the number of processes and `execution.threads_per_worker` to cap the native
-threads in each (both default to 1). Each worker returns one table of distinct
-tokens and signature payloads per batch. Atom hierarchies and safeguards refer
-to rows of that table. The parent reconstructs each record's signatures and
-checks for conflicts using a 16-byte BLAKE2b digest per SHA-256 token. Serial
-featurisation uses the same check across records. An explicitly supplied
-`SignatureRegistry` still retains the full payloads.
+`MolecularPipeline.prepare()` streams frames and returns a compact ingestion
+report. `ingest()` materialises full records. Featurisation rereads eligible
+frames in record-ID order, temporarily staging compressed inputs on disk.
+Selection and audit retain candidate metadata and incidence in memory. Export
+streams indexed plain files and buffers selected frames from compressed sources
+to restore selection order.
 
-Worker settings are left out of run and feature fingerprints, so
-changing them reuses an existing run. Starting the workers takes several
-seconds, because each imports the descriptor and perception libraries, so
-pools that featurise in a few seconds gain little. Use at most one worker per
-physical core. Workers take batches of at most 64 records, and at most
-`2 * workers` batches wait to be written, so finished batches do not pile up.
+`execution.workers` controls local featurisation processes and
+`execution.threads_per_worker` their native threads (both default to 1).
+At most twice the worker count in batches of up to 64 records can be pending.
+Workers share a signature table per batch. The parent checks collisions using
+a 16-byte digest per token. Explicit `SignatureRegistry` objects retain full
+payloads.
 
-Set `execution.memory_budget` (for example `"64GB"`, or a byte count) to refuse
-a run whose estimated peak memory exceeds it. Before featurisation, the
-pipeline adds the process's resident memory, including compact candidate
-metadata, to `estimate_molecular_bytes`. The estimate allows 512 MiB for the
-descriptor and perception libraries, 1.5 KiB per candidate atom for features,
-fitted targets, selection and audit, and 4 KiB per atom in queued worker
-batches. These constants were calibrated, with headroom, on perturbed copies of
-OMol records, whose fine tokens are almost all distinct; pools that repeat
-chemical environments need less. Memory-mapped descriptors are read through
-the page cache and are not counted. Like the worker settings, the budget does
-not change run or feature fingerprints.
+Set `execution.memory_budget` in bytes or as a size such as `"64GB"`.
+Before featurisation the pipeline adds resident memory to a working-set
+estimate allowing 512 MiB for libraries, 1.5 KiB per candidate atom and
+4 KiB per queued batch atom. The estimate excludes memory-mapped descriptor
+pages. Worker counts, thread limits and the budget are outside the fingerprints.
 
 ### Scale measurements
 
-On the 512-record native OMol25 compression sample, the collision registry
-retained 4.04 MiB of Python allocations for 21,733 tokens, down from 9.63 MiB
-with payload strings. Across eight 64-record SOAP batches, serialized worker
-results (including descriptors) fell from 37.27 to 36.34 MiB. Feature-cache
-files, selection and export matched byte for byte with one and two workers.
-Whole-run parent peak RSS on this sample was similar before and after.
+On 512 native OMol25 records, storing signature digests reduced registry
+allocations for 21,733 tokens from 9.63 to 4.04 MiB. Eight 64-record worker
+batches shrank from 37.27 to 36.34 MiB including descriptors. Files and
+selections matched with one and two workers.
 
-The 100,000-record synthetic radial benchmark used six atoms per record and
-one native thread per worker. It compared the payload registry and original
-worker messages with the digest registry and batched signature tables while
-keeping the rest of the pipeline fixed. Feature-cache files, selected IDs,
-selected manifests and coverage reports matched byte for byte across the
-four runs. The peaks below are anonymous memory in the parent process.
+The synthetic radial benchmark used 100,000 six-atom records and one native
+thread per worker. These peaks measure anonymous memory in the parent.
 
 | Signature handling | Workers | Featurisation peak (MiB) | Peak through selection (MiB) |
 |---|---:|---:|---:|
@@ -423,10 +310,9 @@ four runs. The peaks below are anonymous memory in the parent process.
 | Full payloads | 2 | 1,968.7 | 2,238.0 |
 | Digests and batched signatures | 2 | 1,930.2 | 2,266.9 |
 
-The two-worker run with signature digests also served as the baseline for
-streamed preparation and featurisation. Rereading candidates added time
-during featurisation. Peak parent anonymous memory through selection fell
-from 2,266.9 to 1,208.0 MiB.
+The two-worker digest run provided the baseline for streaming. Rereading
+candidates increased featurisation time and reduced peak parent anonymous memory
+through selection from 2,266.9 to 1,208.0 MiB.
 
 | Stage | Before (s) | Streamed (s) | Before peak (MiB) | Streamed peak (MiB) |
 |---|---:|---:|---:|---:|
@@ -435,24 +321,17 @@ from 2,266.9 to 1,208.0 MiB.
 | Build targets | 10.7 | 10.2 | 2,266.9 | 994.0 |
 | Select and audit | 7.3 | 4.8 | 2,215.5 | 1,208.0 |
 
-Two-worker runs produced byte-identical split and ingestion reports, feature
-caches, target tables, selected IDs and manifests, coverage reports and
-exports. This held for the 29,696- and 100,000-record synthetic pools and for
-both bundled workflows, including the OMol sample with SOAP descriptors.
+Split and ingestion reports, feature caches, targets, selections, audits and
+exports matched byte for byte across the streaming change on the 29,696- and
+100,000-record synthetic pools and bundled workflows. On the 512-record native
+sample, reusing exact identities cut median preparation time from 0.163 to
+0.097 s over three warm runs, excluding input I/O. Peak traced allocations fell
+from 472 to 325 KiB.
 
-Reusing exact identities during preparation reduced the median time to validate,
-group and deduplicate those 512 records from 0.163 to 0.097 seconds over three
-warm single-process runs. Peak traced Python allocations during preparation
-fell from 472 to 325 KiB. Both measurements exclude reading the source and the
-memory occupied by the input records.
-
-`build_tools/benchmark_molecular.py` measured perturbed copies of the 29 bundled
-OMol records, with `omol_metadata` removed, through `select()` in budget mode
-(25% of atoms, 10% reserve) with SOAP descriptors on one 20-core machine with
-7.6 GiB of memory. The noise makes almost every fine token distinct while the
-coarse classes saturate, so these pools are not a substitute for real data.
-Peaks are anonymous memory, resident or swapped; the loaded records alone
-account for about 25 KiB each.
+An earlier SOAP benchmark perturbed the bundled 29 OMol records, removed
+`omol_metadata` and selected at a 25% atom ceiling with a 10% reserve.
+On the 20-core, 7.6 GiB host, peaks include resident and swapped anonymous
+memory. Perturbations make nearly every fine token distinct.
 
 | Version | Records | Workers | Peak memory | Targets | Feature metadata | Descriptors |
 |---|---:|---:|---:|---:|---:|---:|

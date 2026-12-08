@@ -15,10 +15,8 @@ class Tokenizer:
 
     Args:
         profile: Profile name or instance.
-        cache_raw_measurements: Keep image-resolved neighbour vectors, which
-            are needed to change radii or the asymmetry decay length without
-            repeating ChemEnv. Per-site raw scalars (CSM, distance ratios,
-            asymmetry, raw moment) are always kept, so bins can always change.
+        cache_raw_measurements: Store image-resolved neighbour vectors. Raw
+            site scalars are always available for re-binning.
         execution: Parallelism and resource settings.
     """
 
@@ -65,7 +63,7 @@ class Tokenizer:
             batch_size: Override records per batch.
             shard_index: Shard processed by this call.
             num_shards: Total number of shards.
-            resume: Reuse committed partitions (refuse an existing cache if false).
+            resume: Reuse committed partitions. False rejects committed partitions.
             faults: Test-only fault injection.
 
         Returns:
@@ -117,7 +115,7 @@ class Tokenizer:
             workdir: Run work directory.
             workers: Override the number of worker processes.
             batch_size: Override records per batch.
-            resume: Reuse committed partitions (refuse an existing cache if false).
+            resume: Reuse committed partitions. False rejects committed partitions.
 
         Returns:
             The indexed cache.

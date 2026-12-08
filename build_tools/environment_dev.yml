@@ -1,13 +1,7 @@
-# Development environment: this checkout with the omat24 and molecular extras,
-# plus the dev dependency group (pytest, mypy, ruff, prek). Run from the
-# repository root:
-#
+# From the repository root, install the editable project and both extras.
 #   conda env create -f build_tools/environment_dev.yml
 #   conda activate envtok-dev
 #   python -m pip install --group dev
-#
-# pip's requirements files cannot name a dependency group, so the dev group is
-# the separate last step; it reads pyproject.toml from the current directory.
 name: envtok-dev
 
 channels:

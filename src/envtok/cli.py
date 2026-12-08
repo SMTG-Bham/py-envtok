@@ -1,4 +1,4 @@
-"""Command-line interface: ``envtok <command> --config <file>``."""
+"""Run EnvTok stages from a configuration or reopen a selection directory."""
 
 import argparse
 import json
@@ -23,10 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Create the argument parser."""
     parser = argparse.ArgumentParser(
         prog="envtok",
-        description=(
-            "Select a smaller set of complete atomistic structures with verified "
-            "local-environment coverage."
-        ),
+        description="Select whole structures and audit local environment coverage.",
     )
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("-v", "--verbose", action="store_true", help="log progress")
@@ -39,8 +36,15 @@ def build_parser() -> argparse.ArgumentParser:
         )
         return sub
 
-    inspect = with_config("inspect", "validate a sample of records before a large run")
-    inspect.add_argument("--sample", type=int, default=100)
+    inspect = with_config(
+        "inspect", "check periodic input or prepare a molecular source"
+    )
+    inspect.add_argument(
+        "--sample",
+        type=int,
+        default=100,
+        help="periodic records to inspect (default %(default)s)",
+    )
     for stage in molecular_cli.STAGES:
         sub = with_config(stage, f"molecular profile: {stage}")
         if stage == "benchmark":
@@ -50,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
                 type=float,
                 nargs="+",
                 default=[0.25],
-                help="atom fractions (default: 0.25; full pool is always included)",
+                help="atom ceilings as fractions of training atoms (default 0.25)",
             )
     tokenize = with_config("tokenize", "compute (or resume) the token cache")
     tokenize.add_argument("--shard-index", type=int, default=0)
@@ -58,13 +62,17 @@ def build_parser() -> argparse.ArgumentParser:
     with_config("index", "merge committed partitions into the global token index")
     for name, text in (
         ("select", "fit classes, select, audit and write the manifest"),
-        ("run", "run every stage and export the subset"),
+        ("run", "select, audit and export in the configured format"),
     ):
         sub = with_config(name, text)
         sub.add_argument(
-            "--min-support", type=int, help="override coverage.min_structure_support"
+            "--min-support",
+            type=int,
+            help="override the minimum training-record support",
         )
-    sweep = with_config("sweep", "select for several T, reusing the token cache")
+    sweep = with_config(
+        "sweep", "compare periodic support thresholds using one token cache"
+    )
     sweep.add_argument("--min-support", type=int, nargs="+", required=True)
 
     report = commands.add_parser("report", help="re-run the audit of a selection")
@@ -75,7 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     export_source.add_argument("--config", type=Path, help="molecular configuration")
     export.add_argument("--format", choices=["extxyz", "asedb"], default=None)
     export.add_argument("--output", type=Path, default=None)
-    baseline = commands.add_parser("baseline", help="equal-atom random baselines")
+    baseline = commands.add_parser(
+        "baseline", help="compare coverage under an atom ceiling"
+    )
     baseline.add_argument("--run", required=True, type=Path, help="selection directory")
     baseline.add_argument("--seeds", type=int, nargs="+", default=[0])
     return parser

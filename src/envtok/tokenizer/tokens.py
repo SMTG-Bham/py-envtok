@@ -1,25 +1,10 @@
-"""Typed EnvTok site tokens and their reference interchange representation.
+"""Encode and parse canonical periodic site tokens.
 
-A full site token is the typed tuple
-
-``(central_element, moment, neighbours, geometry, csm_bin, dmin_bin, asym_bin)``
-
-where ``neighbours`` is the canonical neighbour composition as sorted
-(element, count) pairs. The historical string form
-``E_spin_nb_poly_f5_dmin_abin`` is generated only for interoperability. Some
-ChemEnv geometry symbols contain underscores (``BO_1:8``, ``BS_2:10``, ...),
-so the string is parsed by anchoring three fields at the start and three at
-the end; naive underscore splitting is wrong.
-
-Undefined bins and moments are ``None`` internally and map losslessly to the
-reference sentinel ``999`` (bins) or ``NA`` (moment field disabled).
-
-Profiles with a charge policy (an EnvTok extension) add the record's rounded
-net charge as an eighth field, written ``q<charge>`` after the moment:
-``E_spin_q<charge>_nb_poly_f5_dmin_abin``, for example
-``Fe_0_q-1_Cl-O-O-O_T:4_3_1_2``. The ``q`` prefix cannot begin a neighbour
-field (element symbols are capitalised), so the two grammars never collide,
-and a token without a charge field keeps the reference string exactly.
+The reference key is ``E_spin_nb_poly_f5_dmin_abin``. Neighbours are sorted,
+and polyhedron names can contain underscores. Undefined bins use ``999``
+and a disabled moment uses ``NA``. Charge-aware profiles insert a signed
+integer prefixed by ``q`` after the moment, as in
+``Fe_0_q-1_Cl-O-O-O_T:4_3_1_2``.
 """
 
 from __future__ import annotations

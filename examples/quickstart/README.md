@@ -1,9 +1,7 @@
 # Read a periodic selection report
 
-Use this example to follow one selection from the eligible structures to the
-exported subset. The [configuration](config.yaml) uses the bundled
-[20-structure corpus](../../tests/fixtures/corpus.extxyz) and sets the
-minimum support to two distinct records. Run from the repository root.
+Run the 20-structure synthetic fixture from the repository root. Its minimum
+support is two distinct training records. [Configuration](config.yaml)
 
 ```bash
 config=examples/quickstart/config.yaml
@@ -11,10 +9,7 @@ uv run envtok inspect --config "$config" --sample 20
 uv run envtok run --config "$config"
 ```
 
-`inspect` finds 20 training records with stored energies and forces and zero
-duplicate IDs. `run` prints the selection directory as the JSON field
-`selection`. Open `report.html` in that directory for the summary, or read
-`coverage.json` for the counts below.
+Open `report.html` or `coverage.json` in the directory printed as `selection`.
 
 ## What did the cover retain?
 
@@ -25,20 +20,15 @@ duplicate IDs. `run` prints the selection directory as the JSON field
 | Which guarantees were met? | `classes`, `presence` | 26/26 fitted classes. All signatures in each of the four presence families have a selected witness. |
 | How much fine detail survived? | `full_tokens` | 32/33 distinct full tokens. Those 32 token types occur at 75/76 eligible sites. |
 
-One structure needed CrystalNN after ChemEnv failed. Its two recovered sites
-appear in `processing.sites`, and the structure still counts toward the
-eligible pool. For your own data, check `processing.failures` for the stage,
-fallback and fatal flag before interpreting retention.
-
-The 56 retained atoms represent token types that occur at 75 sites in the
-source. When the subset contains one example of a full token, **all**
-eligible sites with that token contribute to `full_tokens.frequency_weighted`.
+ChemEnv failed on one structure. CrystalNN recovered both sites, keeping the
+structure eligible. Check `processing.failures` for the stage, fallback and
+fatal flag. Frequency-weighted coverage counts all eligible sites with a
+represented token, which explains why 56 retained atoms can cover token types
+found at 75 source sites.
 
 ## Why was a particular structure kept?
 
-`selected_manifest.parquet` has one row per selected configuration in export
-order. Inspect `record_id`, `natoms` and `reason`. For example, from a Python
-session opened in the selection directory, run
+From the selection directory, read the reasons in export order.
 
 ```python
 import pyarrow.parquet as pq
@@ -49,28 +39,21 @@ manifest = pq.read_table(
 print(manifest.to_pylist()[0])
 ```
 
-On the fixture, nine records are sole suppliers of a class (`mandatory`),
-four enter during greedy cover (`cover`), and three supply signatures still
-missing after pruning (`repair:...`). To retain a specific eligible
-configuration in your own run, put its complete `record_id` in
-`selection.required_records`. The selector records `user` as its reason.
+Nine records were sole suppliers (`mandatory`), four entered the greedy
+cover (`cover`), and three supplied missing presence signatures (`repair:...`).
+To retain an eligible record explicitly, add its full ID to
+`selection.required_records`. Its reason becomes `user`.
 
 ## Compare against random sampling
 
-Set `run_dir` to the `selection` path printed by `run`. The baseline draws
-whole records in seeded random order up to the same 56-atom ceiling.
+Set `run_dir` to the printed selection directory.
 
 ```bash
 uv run envtok baseline --run "$run_dir" --seeds 0 1 2
 ```
 
-Read `baselines/summary.json` for the achieved cost and coverage of each draw.
-Seed 1 keeps 55 atoms and covers 22 of the 26 classes. For the missing
-signatures, open `baselines/random-seed1/coverage.json` and look under
-`classes.missing_examples` and each `presence` family.
-
-For a different threshold, `envtok sweep` writes `sweep_summary.json` in
-the work directory. Each row's `directory` points to its selection report.
-Compare atom retention and full-token coverage across rows. The [OMat24
-example](../omat24/compression-demo/README.md) uses the same comparison on
-1,024 structures with distinct parent IDs.
+Read `baselines/summary.json` for actual costs. At the 56-atom ceiling,
+seed 1 keeps 55 atoms and covers 22/26 classes. Its `baselines/random-seed1/coverage.json`
+lists missing classes and presence signatures. For threshold comparisons,
+`envtok sweep` writes `sweep_summary.json` with a report directory per threshold.
+[OMat24 sweep on 1,024 structures](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/compression-demo/README.md)
