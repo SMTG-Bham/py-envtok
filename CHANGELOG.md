@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.1.1 — 2026-12-11
+
+- Clarified what the selection audit verifies and how to interpret its
+  results in the README, workflow guides and package description.
+- Updated CLI help for input inspection, support thresholds and atom budgets.
+- Refreshed the dependency lockfile, pre-commit hooks and CI tooling.
+
 ## 1.1.0 — 2026-12-01
 
 - Molecular preparation now keeps compact candidate metadata. Featurisation
