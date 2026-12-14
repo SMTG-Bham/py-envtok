@@ -21,7 +21,7 @@ from ase.calculators.singlepoint import SinglePointCalculator
 from envtok._extxyz import encode_string_metadata
 from envtok.adapters import Adapter
 from envtok.adapters.asedb import ARRAYS_KEY, NATIVE_ARRAYS
-from envtok.adapters.hdf5 import write_hdf5
+from envtok.adapters.hdf5 import HDF5Adapter, write_hdf5
 from envtok.errors import ConfigError, StaleCacheError
 from envtok.fingerprint import digest
 from envtok.provenance import collect
@@ -202,6 +202,13 @@ def selected_structures(
         yield frame
 
 
+def _prepare_text_results(atoms: Atoms) -> None:
+    """Let ASE emit mirrored calculator results once, including Voigt stress."""
+    for key in getattr(atoms.calc, "results", {}):
+        values = atoms.arrays if key == "forces" else atoms.info
+        values.pop(key, None)
+
+
 def export_structures(
     result: SelectionResult,
     path: Path,
@@ -251,6 +258,8 @@ def export_structures(
     elif format == "extxyz":
         with partial.open("w", encoding="utf-8", newline="\n") as handle:
             for atoms in frames:
+                if isinstance(adapter, HDF5Adapter):
+                    _prepare_text_results(atoms)
                 atoms.info = encode_string_metadata(atoms.info)
                 ase.io.write(handle, atoms, format="extxyz")
     else:

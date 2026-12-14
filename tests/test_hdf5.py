@@ -4,12 +4,15 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock
 
+import ase.io
 import numpy as np
 import pytest
 from ase import Atoms
 from ase.constraints import FixAtoms
 
+from envtok import export
 from envtok.adapters import adapter_from_spec, hdf5
+from envtok.adapters.hdf5 import _restore_results
 from envtok.config import load_config
 from envtok.errors import ConfigError
 from envtok.molecular import export_records, from_atoms, iter_extxyz
@@ -82,3 +85,28 @@ def test_molecular_format_request(tmp_path: Path) -> None:
     arguments.output = tmp_path / "conflict.h5"
     with pytest.raises(ConfigError, match="suffix"):
         _export_target(arguments, pipeline)
+
+
+def test_export_does_not_duplicate_mirrored_ase_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selected = Mock()
+    selected.classes.token_cache.adapter.return_value = Mock(spec=hdf5.HDF5Adapter)
+    frame = Atoms("Si", cell=np.eye(3), pbc=True)
+    frame.info.update(energy=-1.0, stress=np.arange(6.0))
+    frame.arrays["forces"] = np.ones((1, 3))
+    monkeypatch.setattr(
+        export,
+        "selected_structures",
+        Mock(side_effect=lambda *_args, **_kwargs: [_restore_results(frame.copy())]),
+    )
+    writer = Mock(side_effect=lambda path, _images: path.touch())
+    monkeypatch.setattr(export, "write_hdf5", writer)
+    export.export_structures(selected, tmp_path / "selected.h5", format="hdf5")
+    writer.assert_called_once()
+    path = export.export_structures(selected, tmp_path / "selected.extxyz")
+    atoms = ase.io.read(path)
+    assert isinstance(atoms, Atoms)
+    assert atoms.get_potential_energy() == -1.0
+    np.testing.assert_array_equal(atoms.get_forces(), frame.arrays["forces"])
+    np.testing.assert_array_equal(atoms.get_stress(), frame.info["stress"])

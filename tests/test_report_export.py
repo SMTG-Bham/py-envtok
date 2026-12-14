@@ -329,13 +329,22 @@ class TestExport:
     def test_hdf5_export(self, result: SelectionResult, tmp_path: Path) -> None:
         pytest.importorskip("mace_scf.data.hdf5")
         path = result.export(tmp_path / "subset.hdf5", format="hdf5")
-        corpus = Corpus.from_hdf5(path, dataset="test", revision="1")
+        corpus = Corpus.from_hdf5(path, dataset="test", revision="1", split="train")
         adapter = corpus.adapter
         first = adapter.read(next(adapter.locators()))
         assert first.atoms.info["envtok_record_id"] == result.record_ids[0]
         assert "forces" in first.labels
         assert len(list(adapter.iter_records())) == len(result.record_ids)
         adapter.close()
+        cache = Tokenizer().run(corpus, tmp_path / "second-pass")
+        subset = Selector().select(CoverageBuilder(min_structure_support=2).fit(cache))
+        text = subset.export(tmp_path / "restored.extxyz", corpus=corpus)
+        restored = ase.io.read(text, index=":", format="extxyz")
+        assert isinstance(restored, list)
+        assert len(restored) == len(subset.record_ids) > 0
+        sources = {str(a.info["sid"]): a for a in load_frames()}
+        for frame in restored:
+            assert_frame_matches(frame, sources[str(frame.info["sid"])])
 
     def test_custom_array_database_round_trip(self, tmp_path: Path) -> None:
         frame = load_frames()[0]
