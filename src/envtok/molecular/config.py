@@ -115,7 +115,7 @@ def _number(
 
 def _validate(data: dict[str, Any]) -> None:  # noqa: PLR0912, PLR0915 - explicit schema checks
     source = data["source"]
-    _choice(source, "adapter", ("ase_extxyz",))
+    _choice(source, "adapter", ("ase_extxyz", "hdf5"))
     for key in ("path", "label_namespace", "dataset", "revision", "family_key"):
         if not isinstance(source[key], str) or not source[key].strip():
             raise ConfigError(f"source.{key} must be a nonempty string")
@@ -226,7 +226,7 @@ def _validate(data: dict[str, Any]) -> None:  # noqa: PLR0912, PLR0915 - explici
         raise ConfigError("cover mode does not accept a budget; use mode: budget")
     if selection["mode"] == "cover" and selection["background_reserve_fraction"]:
         raise ConfigError("a background reserve requires budget mode")
-    _choice(data["output"], "format", ("extxyz", "none"))
+    _choice(data["output"], "format", ("extxyz", "hdf5", "none"))
     if (
         not isinstance(data["execution"]["workdir"], str)
         or not data["execution"]["workdir"]

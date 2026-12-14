@@ -176,8 +176,8 @@ class EnvTokConfig:
             raise ConfigError(
                 "output.preserve_labels must be true; labels are never dropped"
             )
-        if self.output.format not in {"extxyz", "asedb", "none"}:
-            raise ConfigError("output.format must be extxyz, asedb or none")
+        if self.output.format not in {"extxyz", "asedb", "hdf5", "none"}:
+            raise ConfigError("output.format must be extxyz, asedb, hdf5 or none")
         charge_policies = [policy.value for policy in ChargePolicy]
         if self.tokenizer.charge_policy not in charge_policies:
             raise ConfigError(
@@ -230,12 +230,15 @@ class EnvTokConfig:
             return Corpus.from_extxyz(
                 path, policy=policy, compressed=source.compressed, **options
             )
+        if source.adapter == "hdf5":
+            return Corpus.from_hdf5(path, policy=policy, **options)
         if source.adapter == "asedb":
             return Corpus.from_ase_db(path, policy=policy, **options)
         if source.adapter == "omat24":
             return Corpus.from_omat24(path, policy=policy, **options)
         raise ConfigError(
-            f"source.adapter must be extxyz, asedb or omat24, got {source.adapter!r}"
+            "source.adapter must be extxyz, hdf5, asedb or omat24, "
+            f"got {source.adapter!r}"
         )
 
     def profile(self) -> Profile:

@@ -37,6 +37,20 @@ def supports(arguments: argparse.Namespace) -> bool:
     )
 
 
+def _export_target(
+    arguments: argparse.Namespace, pipeline: MolecularPipeline
+) -> Path | None:
+    target: Path | None = arguments.output
+    if arguments.format not in {None, "extxyz", "hdf5"}:
+        raise ConfigError("molecular export supports extxyz and hdf5 only")
+    if arguments.format:
+        suffix = ".h5" if arguments.format == "hdf5" else ".extxyz"
+        target = target or pipeline.directory / f"subset{suffix}"
+        if (target.suffix.lower() in {".h5", ".hdf5"}) != (arguments.format == "hdf5"):
+            raise ConfigError("output suffix disagrees with requested format")
+    return target
+
+
 def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dispatch
     """Execute one molecular stage and return a concise machine-readable result."""
     command = arguments.command
@@ -98,9 +112,8 @@ def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dis
     if command in {"audit", "report"}:
         return pipeline.audit()
     if command == "export":
-        if arguments.format not in {None, "extxyz"}:
-            raise ConfigError("molecular export supports extxyz only")
-        return {"exported": pipeline.export(arguments.output)}
+        target = _export_target(arguments, pipeline)
+        return {"exported": pipeline.export(target)}
     if command in {"benchmark", "baseline"}:
         from envtok.molecular.benchmarks import compare_selectors  # noqa: PLC0415 - optional stage
 

@@ -293,7 +293,7 @@ class Pipeline:
         output = self.config.output
         if output.format == "none":
             return None
-        suffix = ".extxyz" if output.format == "extxyz" else ".db"
+        suffix = {"extxyz": ".extxyz", "hdf5": ".h5"}.get(output.format, ".db")
         target = path or directory / f"subset{suffix}"
         return result.export(target, format=output.format, annotate=output.annotate)
 

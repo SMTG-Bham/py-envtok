@@ -17,8 +17,9 @@ from ase.io.extxyz import key_val_dict_to_str
 
 from envtok._extxyz import encode_string_metadata
 from envtok.adapters._labels import extract_labels
-from envtok.adapters.base import RecordOptions, make_record
+from envtok.adapters.base import Adapter, RecordOptions, make_record
 from envtok.adapters.extxyz import ExtxyzAdapter
+from envtok.adapters.hdf5 import HDF5Adapter, write_hdf5
 from envtok.errors import ConfigError, DuplicateRecordError
 from envtok.molecular.records import (
     MolecularRecord,
@@ -192,12 +193,17 @@ def iter_extxyz(  # noqa: PLR0913 - explicit adapter options
     staging_dir: Path | None = None,
 ) -> Iterator[MolecularRecord]:
     """Read molecular frames, optionally in the order of selected source refs."""
-    adapter = ExtxyzAdapter(
-        path,
-        _options(dataset, revision, split, family_key, label_sources, label_units),
-        compressed="stage" if staging_dir is not None else "sequential",
-        staging_dir=staging_dir,
-    )
+    options = _options(dataset, revision, split, family_key, label_sources, label_units)
+    adapter: Adapter
+    if Path(path).suffix.lower() in {".h5", ".hdf5"}:
+        adapter = HDF5Adapter(path, options)
+    else:
+        adapter = ExtxyzAdapter(
+            path,
+            options,
+            compressed="stage" if staging_dir is not None else "sequential",
+            staging_dir=staging_dir,
+        )
     records = (
         adapter.iter_records()
         if refs is None
@@ -688,26 +694,34 @@ def export_records(
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.partial")
+
+    def images() -> Iterator[Atoms]:
+        for record in records:
+            if strict_training_export and (
+                record.total_charge is None or record.spin_multiplicity is None
+            ):
+                raise ConfigError(
+                    "strict molecular export requires charge and multiplicity: "
+                    f"{record.record_id}"
+                )
+            failed = [
+                issue.code
+                for issue in validate_molecular_record(record)
+                if issue.severity is not IssueSeverity.WARN
+            ]
+            if failed:
+                raise ConfigError(
+                    f"cannot export invalid record {record.record_id}: {failed}"
+                )
+            yield _export_atoms(record)
+
     try:
-        with partial.open("w", encoding="utf-8", newline="\n") as handle:
-            for record in records:
-                if strict_training_export and (
-                    record.total_charge is None or record.spin_multiplicity is None
-                ):
-                    raise ConfigError(
-                        "strict molecular export requires charge and multiplicity: "
-                        f"{record.record_id}"
-                    )
-                failed = [
-                    issue.code
-                    for issue in validate_molecular_record(record)
-                    if issue.severity is not IssueSeverity.WARN
-                ]
-                if failed:
-                    raise ConfigError(
-                        f"cannot export invalid record {record.record_id}: {failed}"
-                    )
-                _write_frame(handle, _export_atoms(record))
+        if target.suffix.lower() in {".h5", ".hdf5"}:
+            write_hdf5(partial, images())
+        else:
+            with partial.open("w", encoding="utf-8", newline="\n") as handle:
+                for atoms in images():
+                    _write_frame(handle, atoms)
         partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)

@@ -21,6 +21,7 @@ from ase.calculators.singlepoint import SinglePointCalculator
 from envtok._extxyz import encode_string_metadata
 from envtok.adapters import Adapter
 from envtok.adapters.asedb import ARRAYS_KEY, NATIVE_ARRAYS
+from envtok.adapters.hdf5 import write_hdf5
 from envtok.errors import ConfigError, StaleCacheError
 from envtok.fingerprint import digest
 from envtok.provenance import collect
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
     from envtok.corpus import Corpus
     from envtok.selection import SelectionResult
 
-FORMATS = ("extxyz", "asedb")
+FORMATS = ("extxyz", "asedb", "hdf5")
 MANIFEST_FILES = (
     "selected_ids.txt",
     "selected_manifest.parquet",
@@ -217,7 +218,7 @@ def export_structures(
     Args:
         result: The selection.
         path: Output file (``.extxyz`` or an ASE database file).
-        format: ``"extxyz"`` or ``"asedb"``.
+        format: ``"extxyz"``, ``"hdf5"`` or ``"asedb"``.
         corpus: Source corpus; by default the adapter is rebuilt from the cache
             and checked against the cached source fingerprint.
         annotate: Add ``envtok_record_id``/``envtok_reason`` to each frame.
@@ -245,7 +246,9 @@ def export_structures(
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}{path.suffix}")
     frames = selected_structures(result, adapter, annotate=annotate)
-    if format == "extxyz":
+    if format == "hdf5":
+        write_hdf5(partial, frames)
+    elif format == "extxyz":
         with partial.open("w", encoding="utf-8", newline="\n") as handle:
             for atoms in frames:
                 atoms.info = encode_string_metadata(atoms.info)

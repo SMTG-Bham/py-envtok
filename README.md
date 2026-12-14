@@ -177,3 +177,15 @@ The software uses the MIT License and includes notices for adapted code.
 
 The bundled OMat24 and OMol25 data use CC BY 4.0. Each sample records its
 source, attribution and transformations. [OMat24](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/small-sample/README.md) · [OMol25](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/README.md)
+
+## MACE-SCF HDF5 exchange
+
+Install `py-envtok[hdf5]` and add a current `mace-scf/src` checkout to
+`PYTHONPATH`. Set `source.adapter: hdf5` and `output.format: hdf5` to read
+and write `mace_scf.structures` v1. Use `Corpus.from_hdf5` for periodic
+data or `iter_extxyz("train.h5", label_namespace="orca")` for molecular
+data. Molecular `export_records` selects HDF5 by `.h5` or `.hdf5` suffix.
+The indexed adapter retrieves whole configurations in selection order.
+Map MACE labels explicitly with `energy: info:REF_energy` and
+`forces: arrays:REF_forces` under `label_sources`. ASE constraints are
+unsupported by this format and cause export to fail.

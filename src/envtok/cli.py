@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     export_source = export.add_mutually_exclusive_group(required=True)
     export_source.add_argument("--run", type=Path, help="selection directory")
     export_source.add_argument("--config", type=Path, help="molecular configuration")
-    export.add_argument("--format", choices=["extxyz", "asedb"], default=None)
+    export.add_argument("--format", choices=["extxyz", "asedb", "hdf5"], default=None)
     export.add_argument("--output", type=Path, default=None)
     baseline = commands.add_parser(
         "baseline", help="compare coverage under an atom ceiling"
@@ -104,7 +104,7 @@ def _dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - one exit
         if command == "report":
             return write_report(result, arguments.run)["classes"]
         fmt = arguments.format or pipeline.config.output.format
-        suffix = ".extxyz" if fmt == "extxyz" else ".db"
+        suffix = {"extxyz": ".extxyz", "hdf5": ".h5"}.get(fmt, ".db")
         target = arguments.output or arguments.run / f"subset{suffix}"
         return {"exported": result.export(target, format=fmt)}
     pipeline = Pipeline(arguments.config)

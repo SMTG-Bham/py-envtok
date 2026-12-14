@@ -326,6 +326,17 @@ def assert_frame_matches(exported: Atoms, source: Atoms) -> None:
 
 
 class TestExport:
+    def test_hdf5_export(self, result: SelectionResult, tmp_path: Path) -> None:
+        pytest.importorskip("mace_scf.data.hdf5")
+        path = result.export(tmp_path / "subset.hdf5", format="hdf5")
+        corpus = Corpus.from_hdf5(path, dataset="test", revision="1")
+        adapter = corpus.adapter
+        first = adapter.read(next(adapter.locators()))
+        assert first.atoms.info["envtok_record_id"] == result.record_ids[0]
+        assert "forces" in first.labels
+        assert len(list(adapter.iter_records())) == len(result.record_ids)
+        adapter.close()
+
     def test_custom_array_database_round_trip(self, tmp_path: Path) -> None:
         frame = load_frames()[0]
         weights = np.arange(len(frame) * 2, dtype=np.float32).reshape(-1, 2)

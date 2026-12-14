@@ -15,6 +15,7 @@ from envtok.adapters import (
     AseDbAdapter,
     AseIterableAdapter,
     ExtxyzAdapter,
+    HDF5Adapter,
     OMat24Adapter,
     RecordOptions,
     spool_atoms,
@@ -112,6 +113,16 @@ class Corpus:
         options, adapter_kwargs = _split_kwargs(kwargs)
         return cls(
             ExtxyzAdapter(path, options, **adapter_kwargs), policy or corpus_policy()
+        )
+
+    @classmethod
+    def from_hdf5(
+        cls, path: str | Path, *, policy: CorpusPolicy | None = None, **kwargs: Any
+    ) -> Corpus:
+        """Read one MACE-SCF HDF5 file or a directory of shards."""
+        options, adapter_kwargs = _split_kwargs(kwargs)
+        return cls(
+            HDF5Adapter(path, options, **adapter_kwargs), policy or corpus_policy()
         )
 
     @classmethod

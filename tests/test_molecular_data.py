@@ -567,3 +567,22 @@ def test_export_bad_dtype_is_atomic(tmp_path: Path) -> None:
     handle = io.StringIO()
     _write_frame(handle, water())
     assert "Properties=species:S:1:pos:R:3" in handle.getvalue()
+
+
+def test_hdf5_selection_retrieval(tmp_path: Path) -> None:
+    pytest.importorskip("mace_scf.data.hdf5")
+    frames = [water(family_id=str(i), provenance={"method": "orca"}) for i in range(3)]
+    for i, frame in enumerate(frames):
+        frame.new_array("atomic_multipoles", np.full((len(frame), 9), float(i)))
+    path = export_records(
+        from_atoms(frames, label_namespace="source"), tmp_path / "input.h5"
+    )
+    records = list(iter_extxyz(path, label_namespace="test"))
+    refs = [records[index].record.source_ref for index in (2, 0, 2)]
+    selected = list(iter_extxyz(path, label_namespace="test", refs=refs))
+    for record, index in zip(selected, (2, 0, 2), strict=True):
+        assert record.atoms.info["provenance"] == {"method": "orca"}
+        np.testing.assert_array_equal(record.atoms.positions, frames[index].positions)
+        np.testing.assert_array_equal(
+            record.atoms.arrays["atomic_multipoles"], float(index)
+        )

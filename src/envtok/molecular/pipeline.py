@@ -961,9 +961,14 @@ class MolecularPipeline:
     def _export(self, output: str | Path | None = None) -> Path:
         self._check_source(full=True)
         ids = (self.directory / "selected_ids.txt").read_text().splitlines()
+        filename = (
+            "subset.h5"
+            if self.settings["output"]["format"] == "hdf5"
+            else "subset.extxyz"
+        )
         return export_records(
             self._iter_selected_records(ids),
-            output or self.directory / "subset.extxyz",
+            output or self.directory / filename,
             strict_training_export=self.settings["state"]["strict_training_export"],
         )
 

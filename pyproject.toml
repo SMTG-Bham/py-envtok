@@ -46,6 +46,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+hdf5 = ["h5py>=3.16.0"]
 # Reads OMat24 ASE-LMDB shards without the fairchem/torch stack.
 omat24 = ["ase-db-backends>=0.11.0", "lmdb>=1.7.5"]
 # Finite-molecule graph perception and local continuous SOAP descriptors.

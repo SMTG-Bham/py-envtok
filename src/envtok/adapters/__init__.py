@@ -7,10 +7,11 @@ from envtok.adapters.ase_iterable import AseIterableAdapter, spool_atoms
 from envtok.adapters.asedb import AseDbAdapter, OMat24Adapter
 from envtok.adapters.base import Adapter, IdPolicy, Locator, RecordOptions, make_record
 from envtok.adapters.extxyz import ExtxyzAdapter
+from envtok.adapters.hdf5 import HDF5Adapter
 from envtok.errors import ConfigError
 from envtok.records import Split
 
-ADAPTER_KINDS = ("extxyz", "asedb", "omat24")
+ADAPTER_KINDS = ("extxyz", "hdf5", "asedb", "omat24")
 
 
 def options_from_dict(data: Mapping[str, Any]) -> RecordOptions:
@@ -58,6 +59,10 @@ def adapter_from_spec(spec: Mapping[str, Any]) -> Adapter:
             staging_dir=spec["staging_dir"],
             checksum=spec["checksum"],
         )
+    if kind == "hdf5":
+        return HDF5Adapter(
+            spec["path"], options, patterns=spec["patterns"], checksum=spec["checksum"]
+        )
     if kind == "asedb":
         return AseDbAdapter(
             spec["path"], options, patterns=spec["patterns"], checksum=spec["checksum"]
@@ -75,6 +80,7 @@ __all__ = [
     "AseDbAdapter",
     "AseIterableAdapter",
     "ExtxyzAdapter",
+    "HDF5Adapter",
     "IdPolicy",
     "Locator",
     "OMat24Adapter",
