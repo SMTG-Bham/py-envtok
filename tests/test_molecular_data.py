@@ -586,3 +586,33 @@ def test_hdf5_selection_retrieval(tmp_path: Path) -> None:
         np.testing.assert_array_equal(
             record.atoms.arrays["atomic_multipoles"], float(index)
         )
+
+
+def test_hdf5_fermi_zero_and_absence_survive_reordering(tmp_path: Path) -> None:
+    pytest.importorskip("mace_scf.data.hdf5")
+    frames = [
+        water(family_id="A", fermi_level_convention="missing"),
+        water(
+            family_id="B",
+            REF_fermi_level=0.0,
+            homo=0.0,
+            fermi_level_policy="homo",
+            fermi_level_convention="homo",
+            fermi_level_reference="orca_vacuum",
+            fermi_level_units="eV",
+        ),
+    ]
+    shard = export_records(
+        from_atoms(frames, label_namespace="orca"), tmp_path / "in.h5"
+    )
+    records = list(iter_extxyz(shard, label_namespace="orca"))
+    xyz = export_records(reversed(records), tmp_path / "selected.extxyz")
+    restored = list(iter_extxyz(xyz, label_namespace="orca"))
+    labelled, missing = (record.atoms.info for record in restored)
+    assert labelled["family_id"] == "B"
+    assert labelled["REF_fermi_level"] == 0.0
+    assert labelled["fermi_level_reference"] == "orca_vacuum"
+    assert labelled["fermi_level_policy"] == "homo"
+    assert missing["family_id"] == "A"
+    assert missing["fermi_level_convention"] == "missing"
+    assert "REF_fermi_level" not in missing
