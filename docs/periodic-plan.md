@@ -61,6 +61,62 @@ The [expanded regression check](../tests/fixtures/README.md) also compares
 both light environments, including CSM bits, symbols, neighbour indices and
 periodic images. The golden tokens and discrepancy list are unchanged.
 
+### Choosing workers and batch size
+
+Periodic tokenisation defaults to one worker and 32 records per batch. A
+batch is one pool task and one output partition. With 128 records and
+32 per batch, at most four workers can run at once. Smaller batches help
+balance slow structures across workers. Each extra partition also costs
+time and disk space to commit and index. Worker startup can dominate tiny
+runs, so include a serial measurement.
+
+The following fresh-cache times use the machine above at revision
+`e21dc90`, before the subsequent geometry changes. The larger input is
+`train.extxyz` from the [compression demo](../examples/omat24/compression-demo/README.md#reproduce).
+All four logical tables agreed across the tested layouts for each input.
+
+| Records | Workers | Batch size | Seconds |
+|---:|---:|---:|---:|
+| 128 | 4 | 32 | 8.13 |
+| 128 | 4 | 4 | 7.76 |
+| 128 | 8 | 32 | 8.22 |
+| 128 | 8 | 4 | 5.28 |
+| 128 | 8 | 2 | 5.00 |
+| 1,024 | 8 | 8 | 25.18 |
+| 1,024 | 16 | 8 | 19.24 |
+
+To repeat the small sweep, save this as a script and run it from the
+repository root. Set native library thread counts such as
+`OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` and `OMP_NUM_THREADS` to 1
+before starting Python. Workers respect existing environment variables.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+from envtok import Corpus, Tokenizer
+
+if __name__ == "__main__":
+    corpus = Corpus.from_extxyz(
+        Path("tests/fixtures/omat24.extxyz"),
+        dataset="omat24", revision="sample", split="train",
+    )
+    for workers, batch in [(1, 4), (4, 32), (4, 4), (8, 32), (8, 4), (8, 2)]:
+        with TemporaryDirectory() as workdir:
+            start = perf_counter()
+            Tokenizer().tokenize(
+                corpus, Path(workdir), workers=workers, batch_size=batch, resume=False
+            )
+            print(workers, batch, perf_counter() - start)
+```
+
+Choose a worker count that fits your CPU allocation and available RAM.
+For larger inputs start with eight records per batch and try doubling it
+while keeping several batches per worker. Repeat on a representative
+sample before a long run. Changing workers alone permits resuming existing
+partitions. Changing batch size changes the cache key.
+
 ### Garbage collection time per structure in milliseconds
 
 | Sample | Full collection, serial | Callback, serial | Full collection, four workers | Callback, four workers |
