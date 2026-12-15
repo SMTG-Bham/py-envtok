@@ -193,6 +193,7 @@ unsupported by this format and cause export to fail.
 Selection preserves the source frame's Fermi metadata. This includes
 `REF_fermi_level`, its raw and midpoint columns, band edges, gap, units,
 reference, threshold, policy and actual convention. EnvTok leaves the energy
-zero unchanged. An explicit 0 eV and an absent target remain distinct in
-HDF5 and extended XYZ, including after a subset is reordered. Select the
+zero unchanged. An explicit 0 eV and an absent target remain distinct in HDF5
+and extended XYZ, including after a subset is reordered. Each frame keeps its
+own per-atom arrays, so atom and frame metadata stay aligned. Select the
 training policy upstream and validate the resulting dataset before training.

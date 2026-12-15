@@ -588,31 +588,46 @@ def test_hdf5_selection_retrieval(tmp_path: Path) -> None:
         )
 
 
-def test_hdf5_fermi_zero_and_absence_survive_reordering(tmp_path: Path) -> None:
-    pytest.importorskip("mace_scf.data.hdf5")
+def orca_fermi_waters() -> list[Atoms]:
+    """Return an absent target, an explicit 0 eV target and a nonzero target."""
+    orca = {
+        "fermi_level_policy": "homo",
+        "fermi_level_convention": "homo",
+        "fermi_level_reference": "orca_vacuum",
+        "fermi_level_units": "eV",
+    }
     frames = [
-        water(family_id="A", fermi_level_convention="missing"),
-        water(
-            family_id="B",
-            REF_fermi_level=0.0,
-            homo=0.0,
-            fermi_level_policy="homo",
-            fermi_level_convention="homo",
-            fermi_level_reference="orca_vacuum",
-            fermi_level_units="eV",
-        ),
+        water(family_id="missing", fermi_level_convention="missing"),
+        water(family_id="zero", REF_fermi_level=0.0, homo=0.0, **orca),
+        water(family_id="level", REF_fermi_level=-5.5, homo=-5.5, lumo=1.0, **orca),
     ]
+    for index, frame in enumerate(frames):
+        frame.new_array("REF_charges", np.arange(3.0) + 10 * index)
+    return frames
+
+
+@pytest.mark.parametrize(("source", "output"), [(".h5", ".extxyz"), (".extxyz", ".h5")])
+def test_hdf5_fermi_zero_and_absence_survive_reordering(
+    tmp_path: Path, source: str, output: str
+) -> None:
+    pytest.importorskip("mace_scf.data.hdf5")
     shard = export_records(
-        from_atoms(frames, label_namespace="orca"), tmp_path / "in.h5"
+        from_atoms(orca_fermi_waters(), label_namespace="orca"),
+        tmp_path / f"in{source}",
     )
     records = list(iter_extxyz(shard, label_namespace="orca"))
-    xyz = export_records(reversed(records), tmp_path / "selected.extxyz")
-    restored = list(iter_extxyz(xyz, label_namespace="orca"))
-    labelled, missing = (record.atoms.info for record in restored)
-    assert labelled["family_id"] == "B"
-    assert labelled["REF_fermi_level"] == 0.0
-    assert labelled["fermi_level_reference"] == "orca_vacuum"
-    assert labelled["fermi_level_policy"] == "homo"
-    assert missing["family_id"] == "A"
-    assert missing["fermi_level_convention"] == "missing"
+    order = (2, 0, 1)
+    refs = [records[index].record.source_ref for index in order]
+    chosen = iter_extxyz(shard, label_namespace="orca", refs=refs)
+    target = export_records(chosen, tmp_path / f"selected{output}")
+    restored = [r.atoms for r in iter_extxyz(target, label_namespace="orca")]
+    sources = orca_fermi_waters()
+    for atoms, index in zip(restored, order, strict=True):
+        source_atoms = sources[index]
+        assert {k: atoms.info[k] for k in source_atoms.info} == source_atoms.info
+        np.testing.assert_array_equal(
+            atoms.arrays["REF_charges"], source_atoms.arrays["REF_charges"]
+        )
+    _, missing, zero = (atoms.info for atoms in restored)
     assert "REF_fermi_level" not in missing
+    assert zero["REF_fermi_level"] == 0.0

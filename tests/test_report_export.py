@@ -18,6 +18,7 @@ from helpers import CORPUS
 
 from envtok import __version__, export, report
 from envtok.adapters.asedb import ARRAYS_KEY, row_atoms
+from envtok.adapters.hdf5 import _restore_results, write_hdf5
 from envtok.coarsen import CoverageBuilder, CoverageClasses
 from envtok.corpus import Corpus
 from envtok.errors import (
@@ -325,20 +326,27 @@ def assert_frame_matches(exported: Atoms, source: Atoms) -> None:
         assert exported.info[key] == source.info[key]
 
 
-class TestExport:
-    def test_selected_fermi_metadata_round_trip(self, tmp_path: Path) -> None:
-        """Match by source ID, since selection changes the row order."""
-        codec = pytest.importorskip("mace_scf.data.hdf5")
-        frames = load_frames()
-        sources = {}
-        for index, frame in enumerate(frames):
-            level = float(index)
+FERMI_CASES = ("midgap", "raw", "missing")
+# The HDF5 codec also stores calculator results as info columns.
+MIRRORED_RESULTS = {"energy", "free_energy", "stress"}
+
+
+def fermi_frames() -> list[Atoms]:
+    """Cycle a VASP midpoint target, an explicit 0 eV raw target and no target."""
+    frames = load_frames()
+    for index, frame in enumerate(frames):
+        case = FERMI_CASES[index % len(FERMI_CASES)]
+        level = float(index)
+        frame.info["fermi_level_convention"] = case
+        if case != "missing":
             frame.info.update(
-                fermi_level_policy="auto",
                 fermi_level_reference="vasp_cell_average",
                 fermi_level_units="eV",
                 fermi_level_gap_threshold=0.1,
-                fermi_level_convention="midgap",
+            )
+        if case == "midgap":
+            frame.info.update(
+                fermi_level_policy="auto",
                 REF_fermi_level=level,
                 REF_fermi_level_raw=level - 0.25,
                 REF_fermi_level_midgap=level,
@@ -346,22 +354,63 @@ class TestExport:
                 lumo=level + 1,
                 band_gap=2.0,
             )
-            sources[str(frame.info["sid"])] = frame
-        xyz = tmp_path / "periodic.extxyz"
-        ase.io.write(xyz, frames, format="extxyz")
-        corpus = Corpus.from_extxyz(xyz, dataset="fx", revision="1", split="train")
-        cache = Tokenizer().run(corpus, tmp_path / "fermi-cache")
+        elif case == "raw":
+            frame.info.update(
+                fermi_level_policy="raw", REF_fermi_level=0.0, REF_fermi_level_raw=0.0
+            )
+        frame.new_array("REF_charges", np.arange(len(frame)) + 100.0 * index)
+    return frames
+
+
+def assert_passes_through(exported: Atoms, source: Atoms) -> None:
+    """Require exactly the source's frame metadata and its own atom arrays."""
+    assert_frame_matches(exported, source)
+    info = {
+        key: value
+        for key, value in exported.info.items()
+        if key not in MIRRORED_RESULTS and not key.startswith("envtok_")
+    }
+    expected = {k: v for k, v in source.info.items() if k not in MIRRORED_RESULTS}
+    assert info.keys() == expected.keys()
+    for key, value in expected.items():
+        np.testing.assert_array_equal(info[key], value, err_msg=key)
+    np.testing.assert_array_equal(
+        exported.arrays["REF_charges"], source.arrays["REF_charges"]
+    )
+
+
+class TestExport:
+    @pytest.mark.parametrize("source", ["extxyz", "hdf5"])
+    def test_selected_fermi_metadata_round_trip(
+        self, tmp_path: Path, source: str
+    ) -> None:
+        """Export each selection to both formats and match frames by source ID."""
+        codec = pytest.importorskip("mace_scf.data.hdf5")
+        path = tmp_path / f"periodic.{source}"
+        options: dict[str, Any] = {"dataset": "fx", "revision": "1", "split": "train"}
+        if source == "hdf5":
+            write_hdf5(path, fermi_frames())
+            corpus = Corpus.from_hdf5(path, **options)
+        else:
+            ase.io.write(path, fermi_frames(), format="extxyz")
+            corpus = Corpus.from_extxyz(path, **options)
+        cache = Tokenizer().run(corpus, tmp_path / "cache")
         selected = Selector().select(
             CoverageBuilder(min_structure_support=2).fit(cache)
         )
+        xyz = ase.io.read(selected.export(tmp_path / "selected.extxyz"), index=":")
+        assert isinstance(xyz, list)
         h5 = selected.export(tmp_path / "selected.h5", format="hdf5")
-        restored = codec.read_hdf5(h5)
-        assert len(restored) == len(selected.record_ids) > 0
-        for frame in restored:
-            source = sources[str(frame.info["sid"])]
-            for key, value in source.info.items():
-                if "fermi" in key or key in ("homo", "lumo", "band_gap"):
-                    assert frame.info[key] == value
+        sources = {str(frame.info["sid"]): frame for frame in fermi_frames()}
+        position = {sid: index for index, sid in enumerate(sources)}
+        for restored in (xyz, [_restore_results(f) for f in codec.read_hdf5(h5)]):
+            order = [position[str(frame.info["sid"])] for frame in restored]
+            assert len(order) == len(selected.record_ids)
+            assert order != sorted(order)
+            cases = {frame.info["fermi_level_convention"] for frame in restored}
+            assert cases == set(FERMI_CASES)
+            for frame in restored:
+                assert_passes_through(frame, sources[str(frame.info["sid"])])
 
     def test_hdf5_export(self, result: SelectionResult, tmp_path: Path) -> None:
         pytest.importorskip("mace_scf.data.hdf5")
