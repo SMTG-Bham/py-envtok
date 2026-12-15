@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 LocalGeometryFinder = finder_module.LocalGeometryFinder
 StructureEnvironments = structure_environments.StructureEnvironments
+ChemicalEnvironments = structure_environments.ChemicalEnvironments
 _UNDEFINED: Any = "undefined"  # pymatgen sentinel for list-valued valences
 
 _MIRRORED = {
@@ -122,6 +123,40 @@ _OPTIMIZED_SEARCH = 2
 def planes_supported() -> bool:
     """Whether the upstream traversal and plane arithmetic match our search."""
     return all(_source_digest(k) == v for k, v in _PLANE_METHODS.items())
+
+
+_REFERENCE_MEASURE = "csm_wcs_ctwcc"
+_MEASURE_METHODS = {
+    "LocalGeometryFinder.get_coordination_symmetry_measures": (
+        "d0ff424d08cc595391e99dbf5bc0867db72fe4ee31cc42e4be66f0c541f03c81"
+    ),
+    "LocalGeometryFinder.coordination_geometry_symmetry_measures": (
+        "deba7aa6097fe79c5aa9ee1a9f781298910f8bb4696eb68e82ae5d5af596d5d0"
+    ),
+    "LocalGeometryFinder.coordination_geometry_symmetry_measures_standard": (
+        "c7429bfac521abb74eacecd324cb4d0eff3e3b969dac83672e1734d37c902cae"
+    ),
+    "LocalGeometryFinder._update_results_all_csms": (
+        "ab08c2e4660fc9eda63bc0da95a879c45f5bbb9b56b6c3e1fdcedfd5deadef40"
+    ),
+    "ChemicalEnvironments.minimum_geometry": (
+        "e212d7fc51785e200bb69cce3509e70991258436981eae06995909023e800654"
+    ),
+    "ChemicalEnvironments.add_coord_geom": (
+        "7382f06c5b49f74c6ad3a35eaa3229ac310c83734c4c76d4f47e093150081daf"
+    ),
+}
+
+
+@functools.cache
+def reference_measure_supported() -> bool:
+    """Whether explicit, plane and random fits already score the strategy CSM."""
+    return (
+        batched_supported()
+        and planes_supported()
+        and seeded_fallback_supported()
+        and all(_source_digest(k) == v for k, v in _MEASURE_METHODS.items())
+    )
 
 
 _VORONOI_METHODS = {
@@ -428,12 +463,23 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             ce_list=[None] * count,
             structure=self.structure,
         )
+        single = (
+            settings.symmetry_measure_type == _REFERENCE_MEASURE
+            and reference_measure_supported()
+        )
         for i in sites:
             se.init_neighbors_sets(isite=i, valences=self.valences)
+            wanted = _cutoff_sets(se, i, settings, self._prefer_extended)
             for cn, sets in se.neighbors_sets[i].items():
-                if cn in _SCORED_CNS:
-                    for index, neighbours in enumerate(sets):
-                        self.update_nb_set_environments(
+                for index, neighbours in enumerate(sets):
+                    if cn not in _SCORED_CNS or (cn, index) not in wanted:
+                        continue
+                    self._set_key = (i, cn, index)
+                    if single:
+                        self._fit_reference(se, neighbours)
+                    else:
+                        LocalGeometryFinder.update_nb_set_environments(
+                            self,
                             se,
                             i,
                             cn,
@@ -442,6 +488,38 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
                             optimization=settings.optimization,
                         )
         return se
+
+    def _fit_reference(self, se: Any, neighbours: Any) -> None:
+        """Store only the measure consumed by the two light strategies.
+
+        All verified searches minimise points_wcs_ctwcc against the same model.
+        Only the transient structure passed directly to the light strategies
+        may omit the other five conventions. General finder calls stay complete.
+        """
+        isite, cn, index = self._set_key
+        setup: Any = self.setup_local_geometry
+        setup(isite, coords=neighbours.neighb_coordsOpt, optimization=_OPTIMIZED_SEARCH)
+        neighbours.local_planes = {}
+        neighbours.separations = {}
+        score: Any = self.get_coordination_symmetry_measures_optim
+        fits = score(nb_set=neighbours, optimization=_OPTIMIZED_SEARCH, all_csms=False)
+        environments = ChemicalEnvironments()
+        for symbol, fit in fits.items():
+            environments.add_coord_geom(
+                symbol,
+                fit["csm"],
+                algo=fit["algo"],
+                permutation=fit["indices"],
+                local2perfect_map=fit["local2perfect_map"],
+                perfect2local_map=fit["perfect2local_map"],
+                detailed_voronoi_index={"cn": cn, "index": index},
+                other_symmetry_measures={_REFERENCE_MEASURE: fit["csm"]},
+                rotation_matrix=fit["rotation_matrix"],
+                scaling_factor=fit["scaling_factor"],
+            )
+        se.update_coordination_environments(
+            isite=isite, cn=cn, nb_set=neighbours, ce=environments
+        )
 
     @override
     def update_nb_set_environments(

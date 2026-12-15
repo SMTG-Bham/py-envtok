@@ -213,3 +213,31 @@ def test_hints_and_source_changes_score_all_sets(
         assert scored(cutoffs=settings) == full
     finally:
         chemenv.cutoffs_supported.cache_clear()
+
+
+def test_reference_only_fits_keep_the_same_measures(
+    engine: GeometryEngine, corpus_frames: list[Atoms], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert chemenv.reference_measure_supported()
+    atoms = corpus_frames[2]
+    structure = geometry_structure(atoms, np.zeros(len(atoms)))
+    method = "_update_results_all_csms"
+    with patch.object(
+        engine.finder, method, wraps=getattr(engine.finder, method)
+    ) as extra:
+        left = engine.light_environments(structure, [0])
+        assert left[2] is None
+        extra.assert_not_called()
+        monkeypatch.setitem(
+            chemenv._MEASURE_METHODS, "ChemicalEnvironments.minimum_geometry", "changed"
+        )
+        chemenv.reference_measure_supported.cache_clear()
+        try:
+            assert not chemenv.reference_measure_supported()
+            right = engine.light_environments(structure, [0])
+        finally:
+            chemenv.reference_measure_supported.cache_clear()
+        assert extra.called
+    assert right[2] is None
+    assert _light_sites(left[0]) == _light_sites(right[0])
+    assert _light_sites(left[1]) == _light_sites(right[1])
