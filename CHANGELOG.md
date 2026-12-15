@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Staged compressed XYZ inputs with `checksum: full` recheck the content
+  once per pass, even when a replacement preserves all file timestamps.
+  Individual reads reuse the verified copy. (#35)
+
 ## 1.2.0 — 2026-12-15
 
 - Read and write MACE-SCF `mace_scf.structures` v1 HDF5 with the new `hdf5`

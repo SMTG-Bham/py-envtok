@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
+from unittest.mock import patch
 
 import ase.db
 import ase.io
@@ -82,11 +83,26 @@ def assert_same(a: Atoms, b: Atoms) -> None:
 
 
 class TestExtxyz:
-    def test_full_checksum_replaces_staged_data(self, tmp_path: Path) -> None:
+    def test_full_checksum_replaces_staged_data(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         path = tmp_path / "frames.xyz.gz"
         first = b"1\n\nH 1 0 0\n"
-        path.write_bytes(gzip.compress(first, compresslevel=0, mtime=0))
+
+        def rewrite(x: int) -> None:
+            data = first.replace(b"H 1", f"H {x}".encode())
+            path.write_bytes(gzip.compress(data, compresslevel=0, mtime=0))
+
+        rewrite(1)
         stat = path.stat()
+        real_stat = Path.stat
+
+        def frozen_stat(p: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            if p == path:
+                return stat  # Even ctime can be unchanged on a coarse clock.
+            return real_stat(p, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(Path, "stat", frozen_stat)
         adapter = ExtxyzAdapter(
             path,
             OPTIONS,
@@ -95,15 +111,23 @@ class TestExtxyz:
             checksum="full",
         )
         before = adapter.source_fingerprint()
-        assert next(adapter.iter_records()).atoms.positions[0, 0] == 1
-        path.write_bytes(
-            gzip.compress(first.replace(b"H 1", b"H 2"), compresslevel=0, mtime=0)
-        )
-        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        assert path.stat().st_size == stat.st_size
+        record = next(adapter.iter_records())
+        assert record.atoms.positions[0, 0] == 1
+        rewrite(2)
         assert next(adapter.iter_records()).atoms.positions[0, 0] == 2
+        rewrite(3)
+        with patch(
+            "envtok.adapters.extxyz.file_fingerprint", wraps=file_fingerprint
+        ) as fingerprint:
+            locator = next(adapter.locators())
+            for _ in range(2):
+                assert adapter.read(locator).atoms.positions[0, 0] == 3
+            fingerprint.assert_called_once_with(path, checksum="full")
+        rewrite(4)
+        ((_, atoms),) = adapter.retrieve([record.source_ref])
+        assert atoms.positions[0, 0] == 4
+        assert real_stat(path).st_size == stat.st_size
         assert adapter.source_fingerprint() != before
-        assert adapter.read(next(adapter.locators())).atoms.positions[0, 0] == 2
 
     def test_records_ids_labels_and_offsets(
         self, tmp_path: Path, frames: list[Atoms]

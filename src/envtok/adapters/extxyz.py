@@ -211,8 +211,8 @@ class ExtxyzAdapter(Adapter):
             "options": self.options.as_dict(),
         }
 
-    def _readable(self, path: Path) -> Path:
-        """Return the path to read (a staged copy for staged compressed files)."""
+    def _readable(self, path: Path, *, reuse: bool = False) -> Path:
+        """Verify a staged copy once per pass, reusing it for individual reads."""
         if not _compression(path) or self.compressed == "sequential":
             return path
         assert self.staging_dir is not None  # noqa: S101 - checked in __init__
@@ -224,7 +224,9 @@ class ExtxyzAdapter(Adapter):
             stat.st_mtime_ns,
             stat.st_ctime_ns,
         )
-        cached = self._staged.get(path)
+        # Even ctime can survive a same-size rewrite. A new pass in full
+        # checksum mode must reach the digest before trusting a staged file.
+        cached = self._staged.get(path) if reuse or self.checksum == "stat" else None
         if cached is not None and cached[0] == signature and cached[1].exists():
             return cached[1]
         fingerprint = file_fingerprint(path, checksum=self.checksum)
@@ -244,12 +246,13 @@ class ExtxyzAdapter(Adapter):
         self._staged[path] = signature, staged
         return staged
 
-    def _frame_offsets(self, path: Path, *, limit: int | None = None) -> list[int]:
-        readable = self._readable(path)
+    def _frame_offsets(
+        self, readable: Path, name: str, *, limit: int | None = None
+    ) -> list[int]:
         if readable in self._offsets:
             return self._offsets[readable]
         with _open(readable) as handle:
-            offsets = scan_frames(handle, path.name, limit=limit)
+            offsets = scan_frames(handle, name, limit=limit)
         if limit is None:
             self._offsets[readable] = offsets
         return offsets
@@ -261,7 +264,8 @@ class ExtxyzAdapter(Adapter):
         for path in self.files:
             shard = shard_name(path, self.root)
             sequential = self.compressed == "sequential" and _compression(path)
-            for frame, offset in enumerate(self._frame_offsets(path)):
+            offsets = self._frame_offsets(self._readable(path), path.name)
+            for frame, offset in enumerate(offsets):
                 yield Locator(
                     ordinal, shard, str(frame), None if sequential else offset
                 )
@@ -286,7 +290,7 @@ class ExtxyzAdapter(Adapter):
                 f"{locator.shard} is compressed and read sequentially; use "
                 "iter_records() or the 'stage' compression policy"
             )
-        path = self._readable(self._path_of(locator.shard))
+        path = self._readable(self._path_of(locator.shard), reuse=True)
         atoms = read_frame_at(path, locator.offset)
         return make_record(atoms, locator.shard, locator.key, self.options)
 
@@ -315,9 +319,10 @@ class ExtxyzAdapter(Adapter):
             path = self._path_of(shard)
             if self.compressed != "sequential" or not _compression(path):
                 limit = max(map(int, keys)) + 1
+                readable = self._readable(path)
                 indexed[shard] = (
-                    self._readable(path),
-                    self._frame_offsets(path, limit=limit),
+                    readable,
+                    self._frame_offsets(readable, path.name, limit=limit),
                 )
                 continue
             for frame, atoms in enumerate(self._iter_file(path)):
