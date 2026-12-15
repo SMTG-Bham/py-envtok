@@ -11,6 +11,8 @@
 - Limit ChemEnv symmetry measures to sets read by the two cutoff strategies.
   A separate pymatgen source check restores full scoring on a mismatch or
   unavailable source. Hint searches also use full scoring. (#36)
+- Isolate warnings raised by garbage collection during periodic geometry
+  analysis without forcing a full collection before every structure. (#38)
 
 ## 1.2.0 — 2026-12-15
 

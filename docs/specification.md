@@ -58,6 +58,11 @@ A separate source digest checks pymatgen's fallback routine. On a mismatch
 or unreadable source, pymatgen handles the fallback and raw CSMs can vary.
 The geometry cache fingerprint distinguishes the two modes.
 
+Per-record warning counts exclude `ResourceWarning` and warnings emitted
+during cyclic garbage collection. A temporary GC callback discards just the
+warnings captured during collections, including finalisers of older records.
+It leaves the caller's collection schedule and thresholds unchanged.
+
 ### 1.2 Raw measurements
 
 For each contact *j* of site *i*, with displacement `r_ij`, distance `d_ij`

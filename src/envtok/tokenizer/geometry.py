@@ -483,8 +483,8 @@ class GeometryEngine:
 
         Third-party warnings (for example CrystalNN's missing oxidation states)
         are captured and counted rather than propagated, so a caller's warning
-        filters cannot change the result. Resource warnings from finalised
-        objects are not attributed to the record.
+        filters cannot change the result. Resource warnings and warnings raised
+        during cyclic garbage collection are not attributed to the record.
 
         Args:
             structure: The original structure with the ``magmom`` site property.
@@ -494,13 +494,25 @@ class GeometryEngine:
             The geometric analysis.
         """
         self.finder.record_seed = seed
-        # Finalise unrelated garbage first, and ignore ResourceWarnings, so
-        # warnings raised by other code cannot leak into this record.
-        gc.collect()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             warnings.simplefilter("ignore", ResourceWarning)
-            result = self._analyse(structure)
+            # A collection can run finalisers from any previous record. Discard
+            # just that interval, without changing the caller's GC policy.
+            start = 0
+
+            def discard_finalisers(phase: str, _info: dict[str, int]) -> None:
+                nonlocal start
+                if phase == "start":
+                    start = len(caught)
+                else:
+                    del caught[start:]
+
+            gc.callbacks.append(discard_finalisers)
+            try:
+                result = self._analyse(structure)
+            finally:
+                gc.callbacks.remove(discard_finalisers)
         counts = Counter(
             f"{w.category.__name__}: {str(w.message).splitlines()[0][:160]}"
             for w in caught

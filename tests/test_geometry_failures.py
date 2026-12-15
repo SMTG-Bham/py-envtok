@@ -1,5 +1,7 @@
 """Fallback and failure paths of the geometry port, exercised with fakes."""
 
+import gc
+import warnings
 from collections.abc import Iterator
 from dataclasses import replace
 from types import SimpleNamespace
@@ -350,3 +352,48 @@ def test_geometry_events_iterate(structure: Any, engine: GeometryEngine) -> None
     events: Iterator[object] = iter(analysis.events)
     assert list(events) == []
     assert analysis.symmetry_status == "ok"
+
+
+def test_old_cycles_do_not_warn_on_behalf_of_a_record(
+    structure: Any, engine: GeometryEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finalised = []
+
+    class OldCycle:
+        def __init__(self) -> None:
+            self.link = self
+
+        def __del__(self) -> None:
+            finalised.append(True)
+            warnings.warn("previous record", stacklevel=2)
+
+    def collect_during_analysis(_structure: Any) -> geometry.StructureGeometry:
+        warnings.warn("current record", stacklevel=2)
+        gc.collect()
+        warnings.warn("current record", stacklevel=2)
+        return geometry.StructureGeometry([0], "ok", "ok")
+
+    monkeypatch.setattr(engine, "_analyse", collect_during_analysis)
+    callbacks = gc.callbacks.copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        old = OldCycle()
+        gc.collect()  # Promote the cycle while it is still reachable.
+        del old
+        result = engine.analyse(structure)
+    assert finalised == [True]
+    assert result.warnings == {"UserWarning: current record": 2}
+    assert gc.callbacks == callbacks
+
+
+def test_warning_capture_is_restored_after_an_error(
+    structure: Any, engine: GeometryEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def error(_structure: Any) -> None:
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(engine, "_analyse", error)
+    callbacks = gc.callbacks.copy()
+    with pytest.raises(RuntimeError, match="interrupted"):
+        engine.analyse(structure)
+    assert gc.callbacks == callbacks
