@@ -17,6 +17,16 @@
   the polyhedron, preserving the prominence test and fallback events. (#39)
 - Add 128 OMat24 test structures with distinct parents and compare full and
   restricted scoring in CI. [Timings and equivalence](docs/periodic-plan.md#chemenv-timing-and-equivalence)
+- Reuse cross products during plane construction, score consecutive planes
+  in bounded batches, and visit only central Voronoi ridges. Keep the
+  independent prominence search for the extended cutoff. (#41–#44)
+- Reuse the winning symmetry measure and build the requested neighbour
+  condition for verified light strategies. Recover the original neighbour
+  index before a random fit. (#45, #46)
+- Document [worker and batch tuning](docs/periodic-plan.md#choosing-workers-and-batch-size)
+  with OMat24 timings. (#47)
+- Resume molecular selections from verified candidate metadata and skip
+  distance searches for environments that are their own witnesses. (#48, #49)
 
 ## 1.2.0 — 2026-12-15
 

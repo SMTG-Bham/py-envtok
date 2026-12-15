@@ -284,6 +284,15 @@ records. Each selected sample has a zero distance to itself, so only unselected
 samples require a distance search. All descriptor blocks are checked for finite
 values.
 
+On the [512-record OMol25 example](../examples/molecular/omol/compression-demo/config.yaml),
+the median time for a repeat run fell from 1.546 s at `e21dc90` to 0.875 s
+at `56a9bad`. Each revision used a fresh work directory for an initial run
+followed by three timed runs with the same configuration, one worker and
+one native thread. Timings include constructing `MolecularPipeline` and
+calling `run()` through export. Selected IDs, the selected-record manifest,
+coverage, ingestion and split reports, and the exported XYZ matched byte
+for byte.
+
 ### Workers and memory
 
 `MolecularPipeline.prepare()` streams frames and returns a compact ingestion

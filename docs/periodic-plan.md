@@ -100,7 +100,9 @@ from envtok import Corpus, Tokenizer
 if __name__ == "__main__":
     corpus = Corpus.from_extxyz(
         Path("tests/fixtures/omat24.extxyz"),
-        dataset="omat24", revision="sample", split="train",
+        dataset="omat24",
+        revision="sample",
+        split="train",
     )
     for workers, batch in [(1, 4), (4, 32), (4, 4), (8, 32), (8, 4), (8, 2)]:
         with TemporaryDirectory() as workdir:
@@ -141,3 +143,39 @@ cutoffs, warnings and events matched exactly.
 |---|---:|---:|---:|
 | 40 structures | 358 → 279 | 7.80, 7.75 | 7.23, 7.27 |
 | 128 structures | 1,172 → 906 | 25.14, 25.03 | 22.90, 23.01 |
+
+### Plane search and Voronoi results
+
+Compared with `e21dc90`, the reference workflow at `c14ac66` reuses the
+cross product from the collinearity test, batches consecutive planes within
+each model algorithm and retains the first minimum of each block of up to
+1,024 orderings. The first algorithm still visits duplicate separations.
+Subsequent algorithms reuse the last plane for each separation in insertion
+order. The light strategies use the winning symmetry measure directly.
+A random fit recovers its original neighbour-set index before drawing
+permutations, even when the search omitted other bond conditions.
+
+The Voronoi calculation processes central ridges in their original order.
+The extended-cutoff decision still needs its own search. In the
+[sparse silicon regression](../tests/test_voronoi.py), eight sites beyond
+the 10 Å ChemEnv radius trim the axial faces in the 13 Å search. Reusing
+the smaller search's weight (about 0.480) would cross the 0.45 threshold
+and select six contacts. The reference weight (about 0.442) keeps four.
+
+| Structures | Workers | Batch size | Before, seconds | After, seconds |
+|---:|---:|---:|---:|---:|
+| 40 | 1 | 4 | 7.42 | 3.64 |
+| 40 | 4 | 4 | 3.30 | 2.31 |
+| 128 | 1 | 4 | 23.15 | 10.80 |
+| 128 | 4 | 4 | 7.76 | 4.06 |
+| 128 | 8 | 2 | 5.00 | 2.92 |
+| 1,024 | 8 | 8 | 25.18 | 12.57 |
+| 1,024 | 16 | 8 | 19.24 | 9.96 |
+
+Each entry is one fresh-cache run on the machine and inputs above, with
+one native thread per worker. The 1,024 records include the smaller samples.
+For each fixed partition layout, the structures, sites, neighbours and
+failures Parquet files matched byte for byte. All 6,705 sites of the larger
+input completed without a failure. The full cutoff test also compared both
+light environments against unrestricted scoring for all 128 real cells and
+the 20 synthetic structures.
