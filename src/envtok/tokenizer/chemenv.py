@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -222,9 +223,16 @@ def symmetry_measures(
 
 _SetIndex = tuple[int, int]
 _CutoffPair = tuple[_SetIndex | None, _SetIndex | None]
+PreferExtended = Callable[[int, list[Any], list[Any]], bool]
+_SCORED_CNS = range(1, 21)  # Verified finder defaults, inclusive of CN 20.
 
 
-def _cutoff_sets(se: Any, isite: int, settings: GeometrySettings) -> _CutoffPair:
+def _cutoff_sets(
+    se: Any,
+    isite: int,
+    settings: GeometrySettings,
+    prefer_extended: PreferExtended | None,
+) -> _CutoffPair:
     """Match the two strategy lookups after pymatgen initialises this site."""
     voronoi = se.voronoi
     distances = voronoi.neighbors_normalized_distances[isite]
@@ -245,7 +253,24 @@ def _cutoff_sets(se: Any, isite: int, settings: GeometrySettings) -> _CutoffPair
         and src.get("ac") == settings.additional_condition
         and src["iap"] == angle
     }
-    return matches.get(default), matches.get(extended)
+    left, right = matches.get(default), matches.get(extended)
+    # A missing or out-of-range set produces no light environment. Leave that
+    # case to the ordinary post-fit selection and CrystalNN rescue.
+    if (
+        prefer_extended is not None
+        and left is not None
+        and right is not None
+        and left != right
+        and left[0] in _SCORED_CNS
+        and right[0] in _SCORED_CNS
+    ):
+        sets = se.neighbors_sets[isite]
+        near = sets[left[0]][left[1]].neighb_sites
+        far = sets[right[0]][right[1]].neighb_sites
+        if prefer_extended(isite, near, far):
+            return None, right
+        return left, None
+    return left, right
 
 
 class RecordLocalGeometryFinder(LocalGeometryFinder):
@@ -254,10 +279,15 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
     record_seed: int = 0
     _set_key: tuple[int, int, int] = (0, 0, 0)
     _cutoffs: GeometrySettings | None = None
+    _prefer_extended: PreferExtended | None = None
 
     @override
     def compute_structure_environments(
-        self, *args: Any, cutoffs: GeometrySettings | None = None, **options: Any
+        self,
+        *args: Any,
+        cutoffs: GeometrySettings | None = None,
+        prefer_extended: PreferExtended | None = None,
+        **options: Any,
     ) -> Any:
         """Restrict scoring only for EnvTok's two strategies without hints."""
         # Hints inspect each return value. Positional arguments could also
@@ -266,9 +296,12 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             cutoffs
             and not args
             and not options.get("get_from_hints")
+            and "min_cn" not in options
+            and "max_cn" not in options
             and cutoffs_supported()
         ):
             self._cutoffs = cutoffs
+            self._prefer_extended = prefer_extended
         self._wanted: dict[int, _CutoffPair] = {}
         try:
             return LocalGeometryFinder.compute_structure_environments(
@@ -276,6 +309,7 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             )
         finally:
             self._cutoffs = None
+            self._prefer_extended = None
             self._wanted.clear()
 
     @override
@@ -292,7 +326,9 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
         """Keep the set identity for any fallback during this fit."""
         if self._cutoffs is not None:
             if isite not in self._wanted:
-                self._wanted[isite] = _cutoff_sets(se, isite, self._cutoffs)
+                self._wanted[isite] = _cutoff_sets(
+                    se, isite, self._cutoffs, self._prefer_extended
+                )
             if (cn, inb_set) not in self._wanted[isite]:
                 return None
         self._set_key = (isite, cn, inb_set)

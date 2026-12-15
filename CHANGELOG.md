@@ -13,6 +13,8 @@
   unavailable source. Hint searches also use full scoring. (#36)
 - Isolate warnings raised by garbage collection during periodic geometry
   analysis without forcing a full collection before every structure. (#38)
+- Choose between distinct default and extended neighbour sets before fitting
+  the polyhedron, preserving the prominence test and fallback events. (#39)
 
 ## 1.2.0 — 2026-12-15
 

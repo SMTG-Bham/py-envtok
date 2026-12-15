@@ -30,7 +30,7 @@ from pymatgen.core.structure import Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from envtok.profiles.reference import GeometrySettings, MeasureSettings
-from envtok.tokenizer.chemenv import make_finder
+from envtok.tokenizer.chemenv import PreferExtended, make_finder
 from envtok.tokenizer.measures import (
     UNDEFINED_MEASURES,
     ContactMeasures,
@@ -265,7 +265,11 @@ class GeometryEngine:
         )
 
     def light_environments(
-        self, structure: Structure, representatives: list[int]
+        self,
+        structure: Structure,
+        representatives: list[int],
+        *,
+        prefer_extended: PreferExtended | None = None,
     ) -> tuple[Any, Any, GeometryEvent | None]:
         """Build ChemEnv environments once and read them at both cutoffs.
 
@@ -273,6 +277,8 @@ class GeometryEngine:
             structure: The original structure.
             representatives: Sites to analyse; the neighbour search still uses
                 the full cell.
+            prefer_extended: Optional selector for distinct cutoff sets. When
+                called, only its chosen set will have a fitted environment.
 
         Returns:
             ``(default, extended, event)``; both environments are ``None`` and
@@ -283,6 +289,7 @@ class GeometryEngine:
             self.finder.setup_structure(structure)
             environments = self.finder.compute_structure_environments(
                 cutoffs=settings,
+                prefer_extended=prefer_extended,
                 only_cations=settings.only_cations,
                 only_indices=representatives,
                 maximum_distance_factor=settings.maximum_distance_factor,
@@ -318,7 +325,7 @@ class GeometryEngine:
             keys[neighbour.specie.symbol, distance] += 1
         return keys
 
-    def select_neighbour_set(  # noqa: PLR0911 - mirrors the reference exits
+    def select_neighbour_set(
         self, default: Any, extended: Any, structure: Structure, site_index: int
     ) -> tuple[Any, GeometryEvent | None]:
         """Choose the default or extended ChemEnv environments for one site.
@@ -345,21 +352,26 @@ class GeometryEngine:
             )
         if not ns_extended:
             return default, None
-        k_default = (
-            self._neighbour_keyset(structure, site_index, ns_default[0].neighb_sites)
-            if ns_default
-            else Counter()
+        use_extended, event = self._prefer_extended(
+            structure,
+            site_index,
+            ns_default[0].neighb_sites if ns_default else [],
+            ns_extended[0].neighb_sites,
         )
-        k_extended = self._neighbour_keyset(
-            structure, site_index, ns_extended[0].neighb_sites
-        )
-        added = [
-            key
-            for key in set(k_extended) | set(k_default)
-            if k_extended.get(key, 0) > k_default.get(key, 0)
-        ]
+        return (extended if use_extended else default), event
+
+    def _prefer_extended(
+        self,
+        structure: Structure,
+        site_index: int,
+        near: list[Any],
+        far: list[Any],
+    ) -> tuple[bool, GeometryEvent | None]:
+        """Apply the same added-contact and prominence test before or after fitting."""
+        added = self._neighbour_keyset(structure, site_index, far)
+        added -= self._neighbour_keyset(structure, site_index, near)
         if not added:
-            return default, None
+            return False, None
         try:
             center = np.array(structure[site_index].coords)
             weights: dict[tuple[str, float], float] = {}
@@ -372,13 +384,11 @@ class GeometryEngine:
                 if info["weight"] > weights.get(key, 0.0):
                     weights[key] = info["weight"]
         except Exception as exc:  # noqa: BLE001 - reference falls back to default
-            return default, _event(
+            return False, _event(
                 "neighbour_selection", exc, "default_cutoff", site_index
             )
         prominence = max((weights.get(key, 0.0) for key in added), default=0.0)
-        if prominence >= self.settings.voronoi_prominence_threshold:
-            return extended, None
-        return default, None
+        return prominence >= self.settings.voronoi_prominence_threshold, None
 
     def _contacts(
         self, structure: Structure, site_index: int, entries: list[tuple[int, Any, Any]]
@@ -525,8 +535,15 @@ class GeometryEngine:
             structure, self.settings
         )
         representatives = list(dict.fromkeys(equivalent))
+        choices: dict[int, tuple[bool, GeometryEvent | None]] = {}
+
+        def prefer_extended(isite: int, near: list[Any], far: list[Any]) -> bool:
+            decision = self._prefer_extended(structure, isite, near, far)
+            choices[isite] = decision
+            return decision[0]
+
         default, extended, chemenv_event = self.light_environments(
-            structure, representatives
+            structure, representatives, prefer_extended=prefer_extended
         )
         result = StructureGeometry(
             equivalent_atoms=equivalent,
@@ -535,9 +552,13 @@ class GeometryEngine:
         )
         result.events.extend(e for e in (event, chemenv_event) if e is not None)
         for rep in representatives:
-            chosen, selection_event = self.select_neighbour_set(
-                default, extended, structure, rep
-            )
+            if chemenv_event is None and rep in choices:
+                use_extended, selection_event = choices[rep]
+                chosen = extended if use_extended else default
+            else:
+                chosen, selection_event = self.select_neighbour_set(
+                    default, extended, structure, rep
+                )
             source = (
                 NeighbourSource.CHEMENV_EXTENDED
                 if chosen is not None and chosen is extended

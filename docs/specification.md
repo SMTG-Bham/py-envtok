@@ -34,10 +34,14 @@ Symmetry-equivalent sites share geometry but retain their individual moments.
 If orbit detection fails, EnvTok analyses every site and records the fallback.
 
 For each representative, EnvTok matches the two strategy cutoffs to the
-Voronoi distance and angle indices and the additional condition. Only the
-one or two matching neighbour sets need continuous symmetry measures (CSMs).
-The lookup lasts for one structure. Invalid cutoffs still reach the strategy's
-error path and trigger CrystalNN rescue.
+Voronoi distance and angle indices and the additional condition. When the
+cutoffs identify two distinct eligible sets, the added-contact test runs
+on their neighbour sites before fitting. Only the chosen set needs continuous
+symmetry measures (CSMs). A shared set is scored once. A missing or out-of-range
+set follows the usual post-fit selection and rescue rules. The lookup lasts
+for one structure. Invalid cutoffs still reach the strategy's error path and
+trigger CrystalNN rescue. Direct calls to `light_environments` without a
+selector return both cutoff results.
 
 This restriction has its own SHA-256 checks on pymatgen's neighbour-set
 construction, finder updates, strategy lookup and light-environment assembly.

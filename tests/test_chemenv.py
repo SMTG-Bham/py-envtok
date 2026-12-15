@@ -3,6 +3,7 @@
 import json
 import os
 from typing import Any
+from unittest.mock import patch
 
 import ase.io
 import numpy as np
@@ -100,24 +101,31 @@ def _light_sites(light: Any) -> list[_LightSite | None] | None:
     return sites
 
 
-def test_both_cutoffs_match_full_scoring(
-    engine: GeometryEngine,
+@pytest.fixture(scope="module")
+def comparison_frames(
     corpus_frames: list[Atoms],
     omat24_frames: list[Atoms],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert chemenv.cutoffs_supported()
+) -> list[Atoms]:
     real = (
         omat24_frames
         if os.getenv("ENVTOK_FULL_OMAT24")
         else [omat24_frames[i] for i in (0, 13, 24, 50, 127)]
     )
-    for atoms in [*corpus_frames, *real]:
+    return [*corpus_frames, *real]
+
+
+def test_both_cutoffs_match_full_scoring(
+    engine: GeometryEngine,
+    comparison_frames: list[Atoms],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert chemenv.cutoffs_supported()
+    for atoms in comparison_frames:
         structure = geometry_structure(atoms, atoms.get_initial_magnetic_moments())
         equivalent, _, _ = symmetry_representatives(structure, engine.settings)
         reps = list(dict.fromkeys(equivalent))
-        with monkeypatch.context() as patch:
-            patch.setattr(chemenv, "cutoffs_supported", lambda: False)
+        with monkeypatch.context() as context:
+            context.setattr(chemenv, "cutoffs_supported", lambda: False)
             left, right, event = engine.light_environments(structure, reps)
         default, extended, actual = engine.light_environments(structure, reps)
         assert actual == event, atoms.info["sid"]
@@ -125,6 +133,49 @@ def test_both_cutoffs_match_full_scoring(
             assert event is None, atoms.info["sid"]
         assert _light_sites(default) == _light_sites(left), atoms.info["sid"]
         assert _light_sites(extended) == _light_sites(right), atoms.info["sid"]
+
+
+def test_early_choice_matches_both_fits(
+    engine: GeometryEngine, comparison_frames: list[Atoms]
+) -> None:
+    original = engine.light_environments
+
+    def both(structure: Any, reps: list[int], **_options: Any) -> Any:
+        return original(structure, reps)
+
+    saved = 0
+    for seed, atoms in enumerate(comparison_frames):
+        structure = geometry_structure(atoms, atoms.get_initial_magnetic_moments())
+        with patch.object(
+            engine.finder,
+            "setup_local_geometry",
+            wraps=engine.finder.setup_local_geometry,
+        ) as fits:
+            with patch.object(engine, "light_environments", both):
+                expected = engine.analyse(structure, seed=seed)
+            count = fits.call_count
+            fits.reset_mock()
+            result = engine.analyse(structure, seed=seed)
+            assert result == expected, atoms.info["sid"]
+            assert fits.call_count <= len(result.sites)
+            saved += count - fits.call_count
+    assert saved > 0
+
+
+def test_early_voronoi_failure_keeps_the_default_and_event(
+    engine: GeometryEngine, corpus_frames: list[Atoms], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: Any) -> None:
+        raise ValueError("Voronoi failed")
+
+    monkeypatch.setattr(engine.voronoi, "get_nn_info", fail)
+    atoms = corpus_frames[9]  # SrTiO3 normally chooses the extended O shell.
+    result = engine.analyse(geometry_structure(atoms, np.zeros(len(atoms))))
+    assert result.chemenv_status == "ok"
+    assert all(site.source == "chemenv-default" for site in result.sites.values())
+    assert [(e.stage, e.message) for e in result.events] == [
+        ("neighbour_selection", "Voronoi failed")
+    ]
 
 
 @pytest.mark.parametrize("batch", [False, True])

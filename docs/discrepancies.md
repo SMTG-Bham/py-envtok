@@ -50,6 +50,7 @@ stack can change a raw CSM and, near a bin boundary, the token.
 | Eligibility | `general` allows all elements and `quarantine` excludes records with invalid sites. For upstream treatment, choose `omat24-study` and `invalid_record_policy: reference`. Reports give both eligibility denominators. |
 | Failures | Records carry failure stage, category and message. A ChemEnv setup exception triggers CrystalNN rescue. Upstream could abort the MPI task. |
 | Geometry input | A clean structure copy carries numbers, positions, cell, periodicity and the moment site property. Stored labels stay out of geometry. Warnings are captured per record. |
+| ChemEnv scoring | On verified pymatgen versions, EnvTok applies the same rounded-distance multiset and Voronoi prominence test before scoring distinct cutoff sets. The discarded fit is skipped. Both cutoffs remain available for comparisons against full scoring. |
 | Cached measurements | Always store raw CSM, distance ratios and asymmetry. `cache_raw_measurements` controls neighbour vectors. Re-binning reuses raw scalars. |
 | OMat24 reader | Read native ASE-LMDB with `ase-db-backends` using fairchem's row-to-atoms sequence. |
 | Token grammar | Require sorted neighbour lists for canonical keys. |
