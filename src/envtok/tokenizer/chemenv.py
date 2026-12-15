@@ -22,18 +22,26 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
-from pymatgen.analysis.chemenv.coordination_environments import chemenv_strategies
+from pymatgen.analysis.chemenv.coordination_environments import (
+    chemenv_strategies,
+    structure_environments,
+    voronoi,
+)
 from pymatgen.analysis.chemenv.coordination_environments import (
     coordination_geometry_finder as finder_module,
 )
+from pymatgen.core.periodic_table import Species
 from typing_extensions import override
 
 from envtok.tokenizer.planes import separations
+from envtok.tokenizer.voronoi import LightVoronoiContainer
 
 if TYPE_CHECKING:
     from envtok.profiles.reference import GeometrySettings
 
 LocalGeometryFinder = finder_module.LocalGeometryFinder
+StructureEnvironments = structure_environments.StructureEnvironments
+_UNDEFINED: Any = "undefined"  # pymatgen sentinel for list-valued valences
 
 _MIRRORED = {
     "symmetry_measure": (
@@ -116,12 +124,34 @@ def planes_supported() -> bool:
     return all(_source_digest(k) == v for k, v in _PLANE_METHODS.items())
 
 
+_VORONOI_METHODS = {
+    "DetailedVoronoiContainer.__init__": (
+        "9f83f26b2a47b7a9bd0ddca0f0b083a4d2263f0b408f07c3108d9e98c40de5f0"
+    ),
+    "DetailedVoronoiContainer.setup_voronoi_list": (
+        "3cd6becaffb93933d1e348a3d1c471264b1ce1291eb64dbae2513fa829d6af03"
+    ),
+    "StructureEnvironments.__init__": (
+        "40cc9b366f84ab8d9bf5011d03785e57447d016cb26e1ef02cc41f5cd85713a5"
+    ),
+    "solid_angle": "5ae59023bb59f0a7c001fc0ebbd04f01aafd25bd7146b79205c229679e28afa2",
+}
+
+
+@functools.cache
+def voronoi_supported() -> bool:
+    """Whether the light-only Voronoi path mirrors the installed code."""
+    return all(_source_digest(k) == v for k, v in _VORONOI_METHODS.items())
+
+
 def _source_digest(qualname: str) -> str | None:
     target: Any = (
         chemenv_strategies
         if qualname.startswith("SimplestChemenvStrategy.")
         else finder_module
     )
+    if qualname == "solid_angle":
+        target = voronoi
     for part in qualname.split("."):
         target = getattr(target, part, None)
     try:
@@ -321,6 +351,7 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
         *args: Any,
         cutoffs: GeometrySettings | None = None,
         prefer_extended: PreferExtended | None = None,
+        light_indices: list[int] | None = None,
         **options: Any,
     ) -> Any:
         """Restrict scoring only for EnvTok's two strategies without hints."""
@@ -338,6 +369,29 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             self._prefer_extended = prefer_extended
         self._wanted: dict[int, _CutoffPair] = {}
         try:
+            if light_indices is not None and cutoffs is not None:
+                if (
+                    self._cutoffs is not None
+                    and not options
+                    and not cutoffs.only_cations
+                    and cutoffs.optimization == _OPTIMIZED_SEARCH
+                    and not isinstance(self.structure[0].specie, Species)
+                    and voronoi_supported()
+                ):
+                    return self._light_environments(cutoffs, light_indices)
+                options.update(
+                    only_cations=cutoffs.only_cations,
+                    only_indices=light_indices,
+                    maximum_distance_factor=cutoffs.maximum_distance_factor,
+                    minimum_angle_factor=cutoffs.minimum_angle_factor,
+                    voronoi_normalized_distance_tolerance=(
+                        cutoffs.voronoi_normalized_distance_tolerance
+                    ),
+                    voronoi_normalized_angle_tolerance=(
+                        cutoffs.voronoi_normalized_angle_tolerance
+                    ),
+                    optimization=cutoffs.optimization,
+                )
             return LocalGeometryFinder.compute_structure_environments(
                 self, *args, **options
             )
@@ -345,6 +399,49 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             self._cutoffs = None
             self._prefer_extended = None
             self._wanted.clear()
+
+    def _light_environments(
+        self, settings: GeometrySettings, indices: list[int]
+    ) -> Any:
+        """Build only what the two light strategies consume for uncharged sites."""
+        count = len(self.structure)
+        sites = sorted(set(indices).intersection(range(count)))
+        self.valences = _UNDEFINED
+        self.sites_map = list(range(count))
+        self.struct_sites_to_irreducible_site_list_map = self.sites_map.copy()
+        self.equivalent_sites = [[site] for site in self.structure]
+        container: Any = LightVoronoiContainer
+        self.detailed_voronoi = container(
+            self.structure,
+            isites=sites,
+            valences=self.valences,
+            maximum_distance_factor=settings.maximum_distance_factor,
+            minimum_angle_factor=settings.minimum_angle_factor,
+            normalized_distance_tolerance=settings.voronoi_normalized_distance_tolerance,
+            normalized_angle_tolerance=settings.voronoi_normalized_angle_tolerance,
+        )
+        se: Any = StructureEnvironments(
+            voronoi=self.detailed_voronoi,
+            valences=self.valences,
+            sites_map=self.sites_map,
+            equivalent_sites=self.equivalent_sites,
+            ce_list=[None] * count,
+            structure=self.structure,
+        )
+        for i in sites:
+            se.init_neighbors_sets(isite=i, valences=self.valences)
+            for cn, sets in se.neighbors_sets[i].items():
+                if cn in _SCORED_CNS:
+                    for index, neighbours in enumerate(sets):
+                        self.update_nb_set_environments(
+                            se,
+                            i,
+                            cn,
+                            index,
+                            neighbours,
+                            optimization=settings.optimization,
+                        )
+        return se
 
     @override
     def update_nb_set_environments(

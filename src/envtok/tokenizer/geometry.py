@@ -290,15 +290,7 @@ class GeometryEngine:
             environments = self.finder.compute_structure_environments(
                 cutoffs=settings,
                 prefer_extended=prefer_extended,
-                only_cations=settings.only_cations,
-                only_indices=representatives,
-                maximum_distance_factor=settings.maximum_distance_factor,
-                minimum_angle_factor=settings.minimum_angle_factor,
-                voronoi_normalized_distance_tolerance=(
-                    settings.voronoi_normalized_distance_tolerance
-                ),
-                voronoi_normalized_angle_tolerance=settings.voronoi_normalized_angle_tolerance,
-                optimization=settings.optimization,
+                light_indices=representatives,
             )
             default = LightStructureEnvironments.from_structure_environments(
                 strategy=self._strategy(settings.distance_cutoff_default),
