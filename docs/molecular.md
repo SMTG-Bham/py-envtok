@@ -251,6 +251,7 @@ hash.
 
 | File | What it stores |
 |---|---|
+| `candidates.jsonl`, `candidate-index.json` | Training record summaries and source references in record-ID order, with checksums for the rows and ingestion reports. |
 | `descriptors.npy` | One memory-mapped float32 array in candidate order. Geometry operations convert bounded chunks to float64. |
 | `records.parquet`, `signatures.parquet` | Record metadata and hierarchies as integer token IDs, plus one signature per token. |
 | `features.json`, `commit.json` | File digests and the final commit marker. Keep files immutable while memory-mapped views are open. |
@@ -268,8 +269,20 @@ JSON feature metadata, or NPZ descriptors.
 Feature reuse depends on source content and settings for state, splits,
 representations, reproducibility and software. Changing selection settings
 reuses compatible features. `execution.resume: false` recomputes them for a
-new run. Saved-run audit can stream candidate metadata from the source using
-verified splits or repeat preparation if the split manifest fails verification.
+new run.
+
+Resuming a selection also reuses its candidate index when the run fingerprint,
+ingestion report, splits and training rows match. The fingerprint covers the
+source hash, settings and software. Saved-run audits check the index against
+`provenance.json`. A missing or damaged index is recoverable. A new selection
+repeats preparation, and a saved audit reads the original frames using verified
+splits or repeats preparation if the split manifest fails verification.
+Export always reads the selected frames from the original source.
+
+The nearest-selected audit still samples all environments, including selected
+records. Each selected sample has a zero distance to itself, so only unselected
+samples require a distance search. All descriptor blocks are checked for finite
+values.
 
 ### Workers and memory
 

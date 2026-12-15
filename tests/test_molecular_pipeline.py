@@ -480,3 +480,79 @@ def test_benchmark_cli_and_unsupported_stage(
     assert {row["fraction"] for row in report["runs"]} == {0.5, 1.0}
     with pytest.raises(ConfigError, match="not supported"):
         dispatch(argparse.Namespace(command="future", config=path))
+
+
+def test_warm_candidate_index_avoids_reparsing_source(
+    molecular_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = MolecularPipeline(molecular_config)
+    directory = pipeline.run()
+    expected = {
+        name: (directory / name).read_bytes()
+        for name in ("selected_ids.txt", "coverage.json", "subset.extxyz")
+    }
+    resumed = MolecularPipeline(molecular_config)
+    original = resumed._source_records
+
+    def indexed_only(
+        refs: Sequence[SourceRef] | None = None,
+    ) -> Iterator[MolecularRecord]:
+        assert refs is not None  # export still reads the selected records
+        yield from original(refs)
+
+    monkeypatch.setattr(resumed, "_source_records", indexed_only)
+    assert resumed.run() == directory
+    assert resumed._index == pipeline._index
+    assert {name: (directory / name).read_bytes() for name in expected} == expected
+    loaded = MolecularPipeline.load_run(directory)
+    monkeypatch.setattr(loaded, "_source_records", indexed_only)
+    loaded.audit()
+    assert loaded._index == pipeline._index
+    assert (directory / "coverage.json").read_bytes() == expected["coverage.json"]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["missing", "truncated", "order", "digest", "fingerprint", "ingestion", "splits"],
+)
+def test_candidate_cache_is_optional_and_must_match(
+    molecular_config: dict[str, Any], problem: str
+) -> None:
+    pipeline = MolecularPipeline(molecular_config)
+    pipeline.prepare()
+    directory = pipeline.directory
+    rows = directory / "candidates.jsonl"
+    marker = directory / "candidate-index.json"
+    lines = rows.read_bytes().splitlines(keepends=True)
+    original = rows.read_bytes()
+    if problem == "missing":
+        marker.unlink()
+    elif problem == "truncated":
+        rows.write_bytes(b"".join(lines[:-1]))
+    elif problem == "order":
+        rows.write_bytes(b"".join(reversed(lines)))
+    elif problem == "digest":
+        rows.write_bytes(b" " + original)
+    elif problem == "fingerprint":
+        write_json(marker, json.loads(marker.read_text()) | {"fingerprint": "old"})
+    else:
+        write_json(directory / f"{problem}.json", {})
+
+    resumed = MolecularPipeline(molecular_config)
+    assert resumed._candidate_index() == pipeline._index
+    assert "ingest_seconds" in resumed.timings
+    assert rows.read_bytes() == original
+    assert marker.exists()
+
+
+def test_loaded_candidate_cache_must_match_provenance(
+    molecular_config: dict[str, Any],
+) -> None:
+    directory = MolecularPipeline(molecular_config).run()
+    expected = (directory / "coverage.json").read_bytes()
+    path = directory / "provenance.json"
+    write_json(path, json.loads(path.read_text()) | {"candidate_index_sha256": "old"})
+    loaded = MolecularPipeline.load_run(directory)
+    loaded.audit()
+    assert loaded._candidate_index().commit is None
+    assert (directory / "coverage.json").read_bytes() == expected

@@ -10,7 +10,7 @@ import platform
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -184,10 +184,15 @@ class _CandidateInfo:
         )
 
 
+_INDEX_ROWS = "candidates.jsonl"
+_INDEX_COMMIT = "candidate-index.json"
+
+
 @dataclass(frozen=True, slots=True)
 class _CandidateIndex:
     rows: dict[str, _CandidateInfo]
     split_sha256: str
+    commit: str | None = None
 
     @classmethod
     def from_records(
@@ -197,6 +202,77 @@ class _CandidateIndex:
             record.record_id: _CandidateInfo.from_record(record) for record in records
         }
         return cls(rows, split_sha256)
+
+    def save(self, directory: Path, fingerprint: str) -> _CandidateIndex:
+        """Publish the training rows in record-ID order, then their checksums."""
+        with TemporaryDirectory(dir=directory) as temporary:
+            rows = Path(temporary) / _INDEX_ROWS
+            digest = hashlib.sha256()
+            with rows.open("wb") as stream:
+                for rid, row in self.rows.items():
+                    line = (
+                        json.dumps([rid, asdict(row)], allow_nan=False).encode() + b"\n"
+                    )
+                    digest.update(line)
+                    stream.write(line)
+            rows.replace(directory / _INDEX_ROWS)
+        manifest = {
+            "layout": 1,
+            "fingerprint": fingerprint,
+            "rows_sha256": digest.hexdigest(),
+            "split_sha256": self.split_sha256,
+            "ingestion_sha256": _file_hash(directory / "ingestion.json"),
+        }
+        _write_json(directory / _INDEX_COMMIT, manifest)
+        return replace(self, commit=_digest(manifest))
+
+    @classmethod
+    def cached(
+        cls,
+        directory: Path,
+        fingerprint: str,
+        *,
+        provenance: Mapping[str, Any] | None = None,
+    ) -> _CandidateIndex | None:
+        """Read a complete matching index, or let the caller rebuild from source."""
+        try:
+            manifest = _read_json(directory / _INDEX_COMMIT, set())
+            commit = _digest(manifest)
+            if (
+                manifest["layout"] != 1
+                or manifest["fingerprint"] != fingerprint
+                or _file_hash(directory / "ingestion.json")
+                != manifest["ingestion_sha256"]
+            ):
+                return None
+            splits = _read_json(directory / "splits.json", set())
+            if _digest(splits) != manifest["split_sha256"] or (
+                provenance is not None
+                and (
+                    provenance.get("candidate_index_sha256") != commit
+                    or provenance.get("split_sha256") != manifest["split_sha256"]
+                )
+            ):
+                return None
+            # Keep insertion order. Feature rows and selected source references
+            # must correspond to the original training split, including on resume.
+            train = (rid for rid, split in splits.items() if split == Split.TRAIN)
+            rows: dict[str, _CandidateInfo] = {}
+            digest = hashlib.sha256()
+            with (directory / _INDEX_ROWS).open("rb") as stream:
+                for expected, line in zip(train, stream, strict=True):
+                    digest.update(line)
+                    rid, data = json.loads(line)
+                    if rid != expected:
+                        return None
+                    data["source_ref"] = SourceRef(**data["source_ref"])
+                    data["species"] = tuple(data["species"])
+                    rows[rid] = _CandidateInfo(**data)
+            if digest.hexdigest() != manifest["rows_sha256"]:
+                return None
+        except (OSError, ValueError, KeyError, TypeError, StaleCacheError):
+            return None
+        return cls(rows, manifest["split_sha256"], commit)
 
 
 def _file_hash(path: Path) -> str:
@@ -510,15 +586,16 @@ class MolecularPipeline:
                 eligible[rid].spin_multiplicity is None for rid in splits
             ),
         }
-        self._write_ingestion(report)
-        self._index = _CandidateIndex(rows, _digest(splits))
+        self._record_index(report, _CandidateIndex(rows, _digest(splits)))
         self.timings["ingest_seconds"] = time.perf_counter() - start
         return report
 
-    def _write_ingestion(self, report: Mapping[str, Any]) -> None:
+    def _record_index(self, report: Mapping[str, Any], index: _CandidateIndex) -> None:
+        self._index = index
         if not self._loaded:
             _write_json(self.directory / "ingestion.json", report)
             _write_json(self.directory / "splits.json", report["split_manifest"])
+            self._index = index.save(self.directory, self.fingerprint)
 
     def ingest(self) -> PreparedRecords:
         """Return full prepared records. Use ``prepare()`` for a compact report."""
@@ -556,16 +633,21 @@ class MolecularPipeline:
                 ),
             }
         )
-        self._write_ingestion(report)
-        self.timings["ingest_seconds"] = time.perf_counter() - start
-        self._index = _CandidateIndex.from_records(
-            prepared.candidates, _digest(prepared.split_manifest)
+        self._record_index(
+            report,
+            _CandidateIndex.from_records(
+                prepared.candidates, _digest(prepared.split_manifest)
+            ),
         )
+        self.timings["ingest_seconds"] = time.perf_counter() - start
         return prepared
 
     def _candidate_index(self) -> _CandidateIndex:
         if self._index is None and self._loaded:
             self._index = self._saved_candidate_index()
+        elif self._index is None and self.settings["execution"]["resume"]:
+            self._check_source()
+            self._index = _CandidateIndex.cached(self.directory, self.fingerprint)
         if self._index is None:
             self.prepare()
         assert self._index is not None  # noqa: S101 - prepare sets the index
@@ -574,6 +656,12 @@ class MolecularPipeline:
     def _saved_candidate_index(self) -> _CandidateIndex | None:
         """Stream summaries for the training IDs in a verified split manifest."""
         provenance = _read_json(self.directory / "provenance.json", set())
+        cached = _CandidateIndex.cached(
+            self.directory, self.fingerprint, provenance=provenance
+        )
+        if cached is not None:
+            self._check_source()
+            return cached
         digest = provenance.get("split_sha256")
         if not digest:
             return None
@@ -839,6 +927,7 @@ class MolecularPipeline:
                 "fingerprint": self.fingerprint,
                 "source_sha256": self.source_hash,
                 "split_sha256": index.split_sha256,
+                "candidate_index_sha256": index.commit,
                 "feature_directory": str(self.feature_directory),
                 "targets_sha256": _file_hash(self.directory / TARGETS),
                 "features_sha256": _file_hash(self.feature_directory / FEATURES),
