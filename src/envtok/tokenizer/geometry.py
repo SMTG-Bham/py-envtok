@@ -477,7 +477,7 @@ class GeometryEngine:
             atom_index=site_index,
         )
 
-    def analyse(self, structure: Structure) -> StructureGeometry:
+    def analyse(self, structure: Structure, *, seed: int = 0) -> StructureGeometry:
         """Analyse every representative site of a structure.
 
         Third-party warnings (for example CrystalNN's missing oxidation states)
@@ -487,10 +487,12 @@ class GeometryEngine:
 
         Args:
             structure: The original structure with the ``magmom`` site property.
+            seed: Stable record seed for ChemEnv's fallback permutations.
 
         Returns:
             The geometric analysis.
         """
+        self.finder.record_seed = seed
         # Finalise unrelated garbage first, and ignore ResourceWarnings, so
         # warnings raised by other code cannot leak into this record.
         gc.collect()

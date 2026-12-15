@@ -35,8 +35,10 @@ Fixtures include distorted and mixed-ligand sites, underscore geometry names,
 `UNKNOWN:14`, CrystalNN rescue, missing radii, magnetic rounding ties,
 self-images and extended-cutoff contacts. Tests cover worker counts, symmetry
 reuse, rigid motions, permutations and wrapping. Some high-coordination fits
-use a random pymatgen fallback. A small change in raw CSM near a bin boundary
-could change a token on another stack.
+use a random permutation fallback. EnvTok seeds each such fit on verified
+pymatgen versions. A different record ID, an unseeded upstream run or another
+stack can change a raw CSM and, near a bin boundary, the token.
+[Geometry checks](specification.md#11-geometry)
 
 ## 3. Deliberate differences from the reference implementation
 

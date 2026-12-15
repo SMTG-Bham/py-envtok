@@ -239,13 +239,31 @@ def test_structure_environments_match_pymatgen(
         assert same(results[0], results[1])
 
 
+def test_fallback_matches_pymatgen_for_the_same_draws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stock, batched = finders(safe=False)
+    stock.setup_test_perfect_environment("O:6")
+    batched.local_geometry = stock.local_geometry
+    model = stock.allcg.get_geometry_from_mp_symbol("O:6")
+    points = stock.local_geometry.points_wcs_ctwcc()
+    default_rng = np.random.default_rng
+    monkeypatch.setattr(np.random, "default_rng", lambda *_: default_rng(37))
+    assert same(
+        stock.coordination_geometry_symmetry_measures_fallback_random(model, 7, points),
+        batched.coordination_geometry_symmetry_measures_fallback_random(
+            model, 7, points
+        ),
+    )
+
+
 def test_engine_uses_the_batched_finder() -> None:
     engine = GeometryEngine(REFERENCE_723696D.geometry, REFERENCE_723696D.measures)
     assert chemenv.batched_supported()
     assert type(engine.finder) is BatchedLocalGeometryFinder
 
 
-def test_changed_pymatgen_code_falls_back_to_the_stock_finder(
+def test_changed_pymatgen_code_falls_back_to_per_call_scoring(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original: Any = finder_module.symmetry_measure
@@ -255,7 +273,7 @@ def test_changed_pymatgen_code_falls_back_to_the_stock_finder(
 
     monkeypatch.setattr(finder_module, "symmetry_measure", changed)
     assert not chemenv.batched_supported()
-    assert type(chemenv.make_finder()) is finder_module.LocalGeometryFinder
+    assert type(chemenv.make_finder()) is chemenv.RecordLocalGeometryFinder
 
 
 def test_a_different_svd_falls_back_to_the_stock_finder(

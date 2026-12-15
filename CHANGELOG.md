@@ -5,6 +5,9 @@
 - Staged compressed XYZ inputs with `checksum: full` recheck the content
   once per pass, even when a replacement preserves all file timestamps.
   Individual reads reuse the verified copy. (#35)
+- Seed ChemEnv fallback permutations per record, neighbour set and model on
+  verified pymatgen versions. This replaces the ineffective global NumPy
+  seed and invalidates older periodic geometry caches. (#37)
 
 ## 1.2.0 — 2026-12-15
 

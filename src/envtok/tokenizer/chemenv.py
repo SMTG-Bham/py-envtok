@@ -1,12 +1,12 @@
-"""Batch continuous symmetry measures for ChemEnv's separation-plane search.
+"""Reproducible continuous symmetry measures for ChemEnv's separation-plane search.
 
 Score candidate neighbour orderings as stacked arrays with the same memory
 alignment, dot products and SVD as pymatgen's per-ordering routine.
 :func:`make_finder` enables batching only when the upstream source digest
 matches and a local numerical check reproduces pymatgen's results exactly.
-Otherwise it returns the upstream finder.
+The random fallback has a separate source check.
 
-The ordering set-up in ``BatchedLocalGeometryFinder`` is adapted from
+The ordering set-up and random fallback are adapted from
 pymatgen (MIT License, Copyright (c) 2011-2012 MIT & The Regents of the
 University of California, through Lawrence Berkeley National Laboratory; see
 LICENSES/pymatgen-MIT.txt).
@@ -57,6 +57,17 @@ def _source_digest(qualname: str) -> str | None:
 
 
 @functools.cache
+def seeded_fallback_supported() -> bool:
+    """Whether the installed random permutation routine matches the port."""
+    return (
+        _source_digest(
+            "LocalGeometryFinder.coordination_geometry_symmetry_measures_fallback_random"
+        )
+        == "336acefa5a326d484e9f56edc5c12f11ef13a0edf24c7603d236cf8c77d721fd"
+    )
+
+
+@functools.cache
 def batched_supported() -> bool:
     """Whether the batched finder reproduces the installed pymatgen exactly.
 
@@ -91,8 +102,10 @@ def _agrees_with_pymatgen() -> bool:
 
 
 def make_finder(**options: Any) -> Any:
-    """A ``LocalGeometryFinder``, batched when the installed pymatgen allows it."""
-    finder = BatchedLocalGeometryFinder if batched_supported() else LocalGeometryFinder
+    """Create a finder with independent checks for batching and random draws."""
+    finder = (
+        BatchedLocalGeometryFinder if batched_supported() else RecordLocalGeometryFinder
+    )
     return finder(**options)
 
 
@@ -162,7 +175,79 @@ def symmetry_measures(
     return measures, scales, rotations
 
 
-class BatchedLocalGeometryFinder(LocalGeometryFinder):
+class RecordLocalGeometryFinder(LocalGeometryFinder):
+    """Give each record, neighbour set and model its own permutation stream."""
+
+    record_seed: int = 0
+    _set_key: tuple[int, int, int] = (0, 0, 0)
+
+    @override
+    def update_nb_set_environments(
+        self,
+        se: Any,
+        isite: int,
+        cn: int,
+        inb_set: int,
+        nb_set: Any,
+        recompute: bool = False,
+        optimization: int | None = None,
+    ) -> Any:
+        """Keep the set identity for any fallback during this fit."""
+        self._set_key = (isite, cn, inb_set)
+        return LocalGeometryFinder.update_nb_set_environments(
+            self,
+            se,
+            isite,
+            cn,
+            inb_set,
+            nb_set,
+            recompute=recompute,
+            optimization=optimization,
+        )
+
+    @override
+    def coordination_geometry_symmetry_measures_fallback_random(
+        self,
+        coordination_geometry: Any,
+        n_random: int = 10,
+        points_perfect: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Use pymatgen's scoring and maps with a local, order-independent RNG."""
+        if kwargs or not seeded_fallback_supported():
+            fallback: Any = (
+                super().coordination_geometry_symmetry_measures_fallback_random
+            )
+            return fallback(coordination_geometry, n_random, points_perfect, **kwargs)
+        rng = np.random.default_rng(
+            [
+                self.record_seed,
+                *self._set_key,
+                *coordination_geometry.mp_symbol.encode(),
+            ]
+        )
+        measures, permutations, local_to_model, model_to_local = [], [], [], []
+        for _ in range(n_random):
+            perm = rng.permutation(coordination_geometry.coordination_number)
+            permutations.append(perm)
+            model_to_local.append(dict(enumerate(perm)))
+            local_to_model.append({p: i for i, p in enumerate(perm)})
+            points = self.local_geometry.points_wcs_ctwcc(permutation=perm)
+            measure = finder_module.symmetry_measure(
+                points_distorted=points, points_perfect=points_perfect
+            )
+            measure["translation_vector"] = self.local_geometry.centroid_with_centre
+            measures.append(measure)
+        return (
+            measures,
+            permutations,
+            ["APPROXIMATE_FALLBACK"] * n_random,
+            local_to_model,
+            model_to_local,
+        )
+
+
+class BatchedLocalGeometryFinder(RecordLocalGeometryFinder):
     """``LocalGeometryFinder`` scoring each separation plane's orderings at once."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

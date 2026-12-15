@@ -36,9 +36,16 @@ If orbit detection fails, EnvTok analyses every site and records the fallback.
 The batched finder scores all orderings of a separation plane together.
 It runs only when the installed pymatgen source matches the verified digest
 and a local check reproduces pymatgen's symmetry measures exactly. Otherwise
-pymatgen scores the orderings itself. With either finder, pymatgen's random
-fallback can vary the raw CSM. On the bundled OMat24 sample, one of 237 sites
-varied between two runs and its token stayed the same.
+pymatgen scores the orderings itself.
+
+When no separation plane gives an ordering, EnvTok draws the fallback
+permutations from a local NumPy generator. Its seed combines a 32-bit BLAKE2b
+hash of the record ID with the site index, coordination number, neighbour-set
+index and model symbol. Each fit gets the same draws regardless of evaluation
+order or worker count. Renaming a record can change these approximate fits.
+A separate source digest checks pymatgen's fallback routine. On a mismatch
+or unreadable source, pymatgen handles the fallback and raw CSMs can vary.
+The geometry cache fingerprint distinguishes the two modes.
 
 ### 1.2 Raw measurements
 

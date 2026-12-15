@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from envtok.profiles import CorpusPolicy, Profile
+from envtok.tokenizer.chemenv import seeded_fallback_supported
 
-TOKENIZER_IMPLEMENTATION = 1
+TOKENIZER_IMPLEMENTATION = 2
 """Bumped whenever the tokeniser code changes results for fixed settings."""
 
 BACKEND_PACKAGES = ("ase", "numpy", "pymatgen", "pymatgen-core", "scipy", "spglib")
@@ -86,6 +87,7 @@ def geometry_payload(profile: Profile) -> dict[str, Any]:
         "magnetic_policy": profile.magnetic_policy,
         "backend": package_versions(),
         "implementation": TOKENIZER_IMPLEMENTATION,
+        "seeded_fallback": seeded_fallback_supported(),
     }
 
 
