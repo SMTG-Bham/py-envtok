@@ -251,7 +251,10 @@ class GeometryEngine:
             allow_pathological=vnn.allow_pathological,
             weight=vnn.weight,
             extra_nn_info=vnn.extra_nn_info,
-            compute_adj_neighbors=vnn.compute_adj_neighbors,
+            # The prominence test consumes only the site and its weight.
+            # Adjacency is built after weighting and compares every pair of faces.
+            compute_adj_neighbors=vnn.compute_adj_neighbors
+            and vnn.weight != "solid_angle",
         )
 
     def _strategy(self, distance_cutoff: float) -> Any:
