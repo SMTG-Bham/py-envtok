@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 1.2.0 — 2026-12-15
+
+- Read and write MACE-SCF `mace_scf.structures` v1 HDF5 with the new `hdf5`
+  extra and a current `mace-scf/src` on `PYTHONPATH`. Periodic runs use
+  `source.adapter: hdf5` or `Corpus.from_hdf5`, and molecular `iter_extxyz`
+  reads `.h5` shards. Indexed shards return selected configurations in
+  selection order without scanning earlier frames.
+- Export periodic subsets with `output.format: hdf5` or `--format hdf5`.
+  Molecular exports choose HDF5 from an `.h5` or `.hdf5` suffix or
+  `--format hdf5`. ASE constraints cannot be stored and stop the export.
+- Extended XYZ exports from HDF5 sources write mirrored energy, forces and
+  stress once.
+- Selection passes Fermi targets, raw and midpoint columns, band edges and
+  provenance through between HDF5 and extended XYZ unchanged. An explicit
+  0 eV and an absent target stay distinct, and per-atom arrays stay with their
+  frame after reordering. [MACE-SCF HDF5 exchange](README.md#mace-scf-hdf5-exchange)
+
 ## 1.1.1 — 2026-12-11
 
 - Clarified what the selection audit verifies and how to interpret its
