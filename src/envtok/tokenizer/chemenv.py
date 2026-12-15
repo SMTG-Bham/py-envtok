@@ -4,9 +4,9 @@ Score candidate neighbour orderings as stacked arrays with the same memory
 alignment, dot products and SVD as pymatgen's per-ordering routine.
 :func:`make_finder` enables batching only when the upstream source digest
 matches and a local numerical check reproduces pymatgen's results exactly.
-The random fallback has a separate source check.
+The random fallback and cutoff selection have independent source checks.
 
-The ordering set-up and random fallback are adapted from
+The cutoff lookup, ordering set-up and random fallback are adapted from
 pymatgen (MIT License, Copyright (c) 2011-2012 MIT & The Regents of the
 University of California, through Lawrence Berkeley National Laboratory; see
 LICENSES/pymatgen-MIT.txt).
@@ -17,14 +17,18 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+from pymatgen.analysis.chemenv.coordination_environments import chemenv_strategies
 from pymatgen.analysis.chemenv.coordination_environments import (
     coordination_geometry_finder as finder_module,
 )
 from typing_extensions import override
+
+if TYPE_CHECKING:
+    from envtok.profiles.reference import GeometrySettings
 
 LocalGeometryFinder = finder_module.LocalGeometryFinder
 
@@ -46,14 +50,55 @@ _MIRRORED = {
 """SHA-256 of the pymatgen source the override reproduces (2026.9.23 to 2026.10.24)."""
 
 
+_CUTOFF_METHODS = {
+    "LocalGeometryFinder.compute_structure_environments": (
+        "db4e5535ea113b7e70ca5fcee5c243c13f6865247749bb4e5843ba1ed6159029"
+    ),
+    "LocalGeometryFinder.update_nb_set_environments": (
+        "f9cf56eda667bb3bb23ae08ac9842a55c3dbc7acc94086d198c682097c2b6a53"
+    ),
+    "StructureEnvironments.init_neighbors_sets": (
+        "437a0be991d1459cc254266857a7dbda41c90403ac33b03a16a3eb11ed4bc243"
+    ),
+    "StructureEnvironments.add_neighbors_set": (
+        "36bf246fa45100582ee82f83e9713fc0c8892c39aee6b4252b353b9010baa77a"
+    ),
+    "LightStructureEnvironments.from_structure_environments": (
+        "f2850b08b4e7078c38b0c1953401ecb2a953edc2d83cad1ab6e3fa43b6b8f73b"
+    ),
+    "SimplestChemenvStrategy.get_site_coordination_environment": (
+        "af2a4bfc06c07097bb5e25c2f4125ae57960720b9899e08b8218157522258a76"
+    ),
+    "SimplestChemenvStrategy._get_cn_map_cache": (
+        "b4bae68c7ffff086557da959ebff689e9806fcc3482a4d850c407b92e7e3b9d9"
+    ),
+    "SimplestChemenvStrategy.get_site_coordination_environments_fractions": (
+        "b7de94a87e0e81ecbf06852105c9166de283e55a75ca6dfb1b132a5ccf4e1d05"
+    ),
+    "SimplestChemenvStrategy.get_site_ce_fractions_and_neighbors": (
+        "390ec70dda93befd8061e6164bc0557ceb034572b064c582e7501900b93d5570"
+    ),
+}
+
+
 def _source_digest(qualname: str) -> str | None:
-    target: Any = finder_module
+    target: Any = (
+        chemenv_strategies
+        if qualname.startswith("SimplestChemenvStrategy.")
+        else finder_module
+    )
     for part in qualname.split("."):
         target = getattr(target, part, None)
     try:
         return hashlib.sha256(inspect.getsource(target).encode()).hexdigest()
     except (OSError, TypeError):
         return None
+
+
+@functools.cache
+def cutoffs_supported() -> bool:
+    """Whether both strategies read only the verified Voronoi cutoff sets."""
+    return all(_source_digest(k) == v for k, v in _CUTOFF_METHODS.items())
 
 
 @functools.cache
@@ -175,11 +220,63 @@ def symmetry_measures(
     return measures, scales, rotations
 
 
+_SetIndex = tuple[int, int]
+_CutoffPair = tuple[_SetIndex | None, _SetIndex | None]
+
+
+def _cutoff_sets(se: Any, isite: int, settings: GeometrySettings) -> _CutoffPair:
+    """Match the two strategy lookups after pymatgen initialises this site."""
+    voronoi = se.voronoi
+    distances = voronoi.neighbors_normalized_distances[isite]
+    angles = voronoi.neighbors_normalized_angles[isite]
+    mins = np.fromiter((d["min"] for d in distances), dtype=float)
+    maxs = np.fromiter((a["max"] for a in angles), dtype=float)
+    cutoffs = (settings.distance_cutoff_default, settings.distance_cutoff_extended)
+    default, extended = np.searchsorted(mins, cutoffs, side="right") - 1
+    angle = np.searchsorted(-maxs, -settings.angle_cutoff, side="right") - 1
+    # Use the last matching source, as in _get_cn_map_cache. Negative indices
+    # match nothing and the strategy itself will raise when it reads the site.
+    matches = {
+        src["idp"]: (cn, index)
+        for cn, sets in se.neighbors_sets[isite].items()
+        for index, neighbours in enumerate(sets)
+        for src in neighbours.sources
+        if src.get("origin") == "dist_ang_ac_voronoi"
+        and src.get("ac") == settings.additional_condition
+        and src["iap"] == angle
+    }
+    return matches.get(default), matches.get(extended)
+
+
 class RecordLocalGeometryFinder(LocalGeometryFinder):
     """Give each record, neighbour set and model its own permutation stream."""
 
     record_seed: int = 0
     _set_key: tuple[int, int, int] = (0, 0, 0)
+    _cutoffs: GeometrySettings | None = None
+
+    @override
+    def compute_structure_environments(
+        self, *args: Any, cutoffs: GeometrySettings | None = None, **options: Any
+    ) -> Any:
+        """Restrict scoring only for EnvTok's two strategies without hints."""
+        # Hints inspect each return value. Positional arguments could also
+        # enable hints. Ordinary pymatgen callers always get all environments.
+        if (
+            cutoffs
+            and not args
+            and not options.get("get_from_hints")
+            and cutoffs_supported()
+        ):
+            self._cutoffs = cutoffs
+        self._wanted: dict[int, _CutoffPair] = {}
+        try:
+            return LocalGeometryFinder.compute_structure_environments(
+                self, *args, **options
+            )
+        finally:
+            self._cutoffs = None
+            self._wanted.clear()
 
     @override
     def update_nb_set_environments(
@@ -193,6 +290,11 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
         optimization: int | None = None,
     ) -> Any:
         """Keep the set identity for any fallback during this fit."""
+        if self._cutoffs is not None:
+            if isite not in self._wanted:
+                self._wanted[isite] = _cutoff_sets(se, isite, self._cutoffs)
+            if (cn, inb_set) not in self._wanted[isite]:
+                return None
         self._set_key = (isite, cn, inb_set)
         return LocalGeometryFinder.update_nb_set_environments(
             self,

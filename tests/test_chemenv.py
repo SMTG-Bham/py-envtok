@@ -1,6 +1,8 @@
 """ChemEnv regression checks on the reference corpus and real OMat24 cells."""
 
 import json
+import os
+from typing import Any
 
 import ase.io
 import numpy as np
@@ -12,8 +14,8 @@ from envtok.fingerprint import geometry_payload
 from envtok.profiles import REFERENCE_723696D, corpus_policy
 from envtok.records import validate_record
 from envtok.tokenizer import chemenv
-from envtok.tokenizer.geometry import GeometryEngine
-from envtok.tokenizer.pipeline import tokenize_record
+from envtok.tokenizer.geometry import GeometryEngine, symmetry_representatives
+from envtok.tokenizer.pipeline import geometry_structure, tokenize_record
 
 
 @pytest.fixture(scope="module")
@@ -67,3 +69,93 @@ def test_changed_fallback_uses_upstream_and_invalidates_cache(
         assert getattr(engine.finder, name)(None) == "upstream"
     finally:
         chemenv.seeded_fallback_supported.cache_clear()
+
+
+_LightSite = tuple[str, bytes | None, list[tuple[int, tuple[int, ...]]]]
+
+
+def _light_sites(light: Any) -> list[_LightSite | None] | None:
+    if light is None:
+        return None
+    sites: list[_LightSite | None] = []
+    for environments, sets in zip(
+        light.coordination_environments, light.neighbors_sets, strict=True
+    ):
+        if environments is None:
+            assert sets is None
+            sites.append(None)
+            continue
+        (env,), (neighbours,) = environments, sets
+        csm = env["csm"]
+        sites.append(
+            (
+                env["ce_symbol"],
+                None if csm is None else np.float64(csm).tobytes(),
+                [
+                    (n["index"], tuple(n["image_cell"]))
+                    for n in neighbours.neighb_indices_and_images
+                ],
+            )
+        )
+    return sites
+
+
+def test_both_cutoffs_match_full_scoring(
+    engine: GeometryEngine,
+    corpus_frames: list[Atoms],
+    omat24_frames: list[Atoms],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert chemenv.cutoffs_supported()
+    real = (
+        omat24_frames
+        if os.getenv("ENVTOK_FULL_OMAT24")
+        else [omat24_frames[i] for i in (0, 13, 24, 50, 127)]
+    )
+    for atoms in [*corpus_frames, *real]:
+        structure = geometry_structure(atoms, atoms.get_initial_magnetic_moments())
+        equivalent, _, _ = symmetry_representatives(structure, engine.settings)
+        reps = list(dict.fromkeys(equivalent))
+        with monkeypatch.context() as patch:
+            patch.setattr(chemenv, "cutoffs_supported", lambda: False)
+            left, right, event = engine.light_environments(structure, reps)
+        default, extended, actual = engine.light_environments(structure, reps)
+        assert actual == event, atoms.info["sid"]
+        if "source_row_key" in atoms.info:
+            assert event is None, atoms.info["sid"]
+        assert _light_sites(default) == _light_sites(left), atoms.info["sid"]
+        assert _light_sites(extended) == _light_sites(right), atoms.info["sid"]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_hints_and_source_changes_score_all_sets(
+    corpus_frames: list[Atoms], monkeypatch: pytest.MonkeyPatch, batch: bool
+) -> None:
+    monkeypatch.setattr(chemenv, "batched_supported", lambda: batch)
+    settings = REFERENCE_723696D.geometry
+    engine = GeometryEngine(settings, REFERENCE_723696D.measures)
+    atoms = corpus_frames[2]  # Rattled NaCl has several sets per site.
+    engine.finder.setup_structure(geometry_structure(atoms, np.zeros(len(atoms))))
+
+    def scored(**options: Any) -> set[tuple[int, int]]:
+        se = engine.finder.compute_structure_environments(
+            only_cations=False, only_indices=[0], **options
+        )
+        return {
+            (cn, i)
+            for cn, envs in se.ce_list[0].items()
+            for i, env in enumerate(envs)
+            if env is not None
+        }
+
+    full = scored()
+    assert scored(cutoffs=settings) < full
+    assert full <= scored(cutoffs=settings, get_from_hints=True)
+    assert scored() == full
+    name = "SimplestChemenvStrategy._get_cn_map_cache"
+    monkeypatch.setitem(chemenv._CUTOFF_METHODS, name, "changed")
+    chemenv.cutoffs_supported.cache_clear()
+    try:
+        assert scored(cutoffs=settings) == full
+    finally:
+        chemenv.cutoffs_supported.cache_clear()

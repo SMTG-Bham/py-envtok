@@ -282,6 +282,7 @@ class GeometryEngine:
         try:
             self.finder.setup_structure(structure)
             environments = self.finder.compute_structure_environments(
+                cutoffs=settings,
                 only_cations=settings.only_cations,
                 only_indices=representatives,
                 maximum_distance_factor=settings.maximum_distance_factor,

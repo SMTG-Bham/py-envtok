@@ -33,6 +33,17 @@ geometry, compression and asymmetry all use the chosen contact set.
 Symmetry-equivalent sites share geometry but retain their individual moments.
 If orbit detection fails, EnvTok analyses every site and records the fallback.
 
+For each representative, EnvTok matches the two strategy cutoffs to the
+Voronoi distance and angle indices and the additional condition. Only the
+one or two matching neighbour sets need continuous symmetry measures (CSMs).
+The lookup lasts for one structure. Invalid cutoffs still reach the strategy's
+error path and trigger CrystalNN rescue.
+
+This restriction has its own SHA-256 checks on pymatgen's neighbour-set
+construction, finder updates, strategy lookup and light-environment assembly.
+If any checked source is different or unavailable, or if the finder uses
+neighbour-set hints, it scores every eligible set.
+
 The batched finder scores all orderings of a separation plane together.
 It runs only when the installed pymatgen source matches the verified digest
 and a local check reproduces pymatgen's symmetry measures exactly. Otherwise
