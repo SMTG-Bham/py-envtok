@@ -191,6 +191,12 @@ def test_a_plane_without_orderings_scores_nothing() -> None:
     assert batched._cg_csm_separation_plane_optim2(
         None, plane, None, points_perfect=None, separation_indices=indices
     ) == ([], [], [], False)
+    plane.separation = (1, 4, 1)
+    cache = SimpleNamespace(
+        local_planes={(0, 1): None},
+        separations={plane.separation: {0: (None, indices)}},
+    )
+    assert not list(batched._plane_batches(cache, plane))
 
 
 def test_structure_environments_match_pymatgen(
