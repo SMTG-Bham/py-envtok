@@ -133,7 +133,7 @@ def stable_seed(record_id: str) -> int:
         record_id: Stable record ID.
 
     Returns:
-        A seed for NumPy's legacy global generator.
+        A stable seed for the record's private fallback generator.
     """
     digest = hashlib.blake2b(record_id.encode(), digest_size=4).digest()
     return int.from_bytes(digest, "little")
@@ -305,13 +305,8 @@ def _analyse(
     keep_neighbours: bool,
 ) -> None:
     row = result.structure
-    rng_state = np.random.get_state()  # noqa: NPY002 - restored below
-    np.random.seed(stable_seed(record.record_id))  # noqa: NPY002 - ChemEnv uses the global RNG
-    try:
-        structure = geometry_structure(record.atoms, moments)
-        analysis = engine.analyse(structure)
-    finally:
-        np.random.set_state(rng_state)  # noqa: NPY002
+    structure = geometry_structure(record.atoms, moments)
+    analysis = engine.analyse(structure, random_seed=stable_seed(record.record_id))
     row.warnings_json = json.dumps(analysis.warnings)
     row.symmetry_status = analysis.symmetry_status
     row.chemenv_status = analysis.chemenv_status

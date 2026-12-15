@@ -55,8 +55,10 @@ def same(left: Any, right: Any) -> bool:
 @pytest.fixture(autouse=True)
 def fresh_support_check() -> Iterator[None]:
     chemenv.batched_supported.cache_clear()
+    chemenv.seeded_supported.cache_clear()
     yield
     chemenv.batched_supported.cache_clear()
+    chemenv.seeded_supported.cache_clear()
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -245,7 +247,7 @@ def test_engine_uses_the_batched_finder() -> None:
     assert type(engine.finder) is BatchedLocalGeometryFinder
 
 
-def test_changed_pymatgen_code_falls_back_to_the_stock_finder(
+def test_changed_scoring_code_falls_back_to_the_unbatched_finder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original: Any = finder_module.symmetry_measure
@@ -255,7 +257,7 @@ def test_changed_pymatgen_code_falls_back_to_the_stock_finder(
 
     monkeypatch.setattr(finder_module, "symmetry_measure", changed)
     assert not chemenv.batched_supported()
-    assert type(chemenv.make_finder()) is finder_module.LocalGeometryFinder
+    assert type(chemenv.make_finder()) is chemenv.SeededLocalGeometryFinder
 
 
 def test_a_different_svd_falls_back_to_the_stock_finder(

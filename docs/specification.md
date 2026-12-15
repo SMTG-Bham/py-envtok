@@ -36,9 +36,16 @@ If orbit detection fails, EnvTok analyses every site and records the fallback.
 The batched finder scores all orderings of a separation plane together.
 It runs only when the installed pymatgen source matches the verified digest
 and a local check reproduces pymatgen's symmetry measures exactly. Otherwise
-pymatgen scores the orderings itself. With either finder, pymatgen's random
-fallback can vary the raw CSM. On the bundled OMat24 sample, one of 237 sites
-varied between two runs and its token stayed the same.
+pymatgen scores the orderings itself. For verified random-fallback source,
+EnvTok draws each neighbour set's fallback permutations from a private stream
+keyed by the record ID, local geometry and polyhedron. Repeating a record on
+the same numerical stack gives the same raw CSM even when other records or
+neighbour sets are evaluated first. NumPy's global random state is untouched.
+
+The fallback override has its own source-digest check, independent of batching.
+If pymatgen changes that code, its unseeded fallback is retained and raw CSMs
+may vary. Different numerical stacks can still round geometry and CSMs
+differently; the seed is not a cross-platform bit-for-bit guarantee.
 
 ### 1.2 Raw measurements
 

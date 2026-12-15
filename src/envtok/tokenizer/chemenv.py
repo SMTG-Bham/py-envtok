@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
+import warnings
 from typing import Any
 
 import numpy as np
@@ -46,6 +47,10 @@ _MIRRORED = {
 """SHA-256 of the pymatgen source the override reproduces (2026.9.23 to 2026.10.24)."""
 
 
+_FALLBACK_MIRRORED = "336acefa5a326d484e9f56edc5c12f11ef13a0edf24c7603d236cf8c77d721fd"
+"""SHA-256 of pymatgen's random fallback, whose calculation is preserved below."""
+
+
 def _source_digest(qualname: str) -> str | None:
     target: Any = finder_module
     for part in qualname.split("."):
@@ -71,6 +76,17 @@ def batched_supported() -> bool:
     return _agrees_with_pymatgen()
 
 
+@functools.cache
+def seeded_supported() -> bool:
+    """Whether the installed random fallback matches the seeded override."""
+    return (
+        _source_digest(
+            "LocalGeometryFinder.coordination_geometry_symmetry_measures_fallback_random"
+        )
+        == _FALLBACK_MIRRORED
+    )
+
+
 def _agrees_with_pymatgen() -> bool:
     """Compare batched and per-call measures on fixed random orderings."""
     rng = np.random.default_rng(20261125)
@@ -92,7 +108,13 @@ def _agrees_with_pymatgen() -> bool:
 
 def make_finder(**options: Any) -> Any:
     """A ``LocalGeometryFinder``, batched when the installed pymatgen allows it."""
-    finder = BatchedLocalGeometryFinder if batched_supported() else LocalGeometryFinder
+    finder: type[Any]
+    if batched_supported():
+        finder = BatchedLocalGeometryFinder
+    elif seeded_supported():
+        finder = SeededLocalGeometryFinder
+    else:
+        finder = LocalGeometryFinder
     return finder(**options)
 
 
@@ -162,7 +184,84 @@ def symmetry_measures(
     return measures, scales, rotations
 
 
-class BatchedLocalGeometryFinder(LocalGeometryFinder):
+class SeededLocalGeometryFinder(LocalGeometryFinder):
+    """A finder with reproducible random fallback orderings for one record.
+
+    ``random_seed=None`` preserves pymatgen's unseeded fallback. With a seed,
+    each local geometry and polyhedron has its own stream, independent of
+    which other neighbour sets were evaluated first. Unknown upstream code is
+    left unchanged rather than mirroring an unverified implementation.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Create the finder with unseeded fallback until a record is analysed."""
+        super().__init__(*args, **kwargs)
+        self.random_seed: int | None = None
+
+    @override
+    def coordination_geometry_symmetry_measures_fallback_random(
+        self,
+        coordination_geometry: Any,
+        n_random: int = 10,
+        points_perfect: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Use a private RNG while preserving pymatgen's fallback calculation."""
+        if self.random_seed is None or not seeded_supported():
+            upstream: Any = (
+                super().coordination_geometry_symmetry_measures_fallback_random
+            )
+            return upstream(
+                coordination_geometry,
+                n_random=n_random,
+                points_perfect=points_perfect,
+                **kwargs,
+            )
+        if "NRANDOM" in kwargs:
+            warnings.warn(
+                "NRANDOM is deprecated, use n_random instead",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            n_random = kwargs.pop("NRANDOM")
+        material = (
+            f"{self.random_seed}\0{coordination_geometry.mp_symbol}\0".encode()
+            + np.asarray(self.local_geometry.points_wcs_ctwcc(), dtype="<f8").tobytes()
+        )
+        digest = hashlib.blake2b(material, digest_size=16).digest()
+        rng = np.random.default_rng(int.from_bytes(digest, "little"))
+        measures = []
+        permutations = []
+        algorithms = []
+        local2perfect_maps = []
+        perfect2local_maps = []
+        for _ in range(n_random):
+            permutation = rng.permutation(coordination_geometry.coordination_number)
+            permutations.append(permutation)
+            p2l = {}
+            l2p = {}
+            for perfect_index, local_index in enumerate(permutation):
+                p2l[perfect_index] = local_index
+                l2p[local_index] = perfect_index
+            perfect2local_maps.append(p2l)
+            local2perfect_maps.append(l2p)
+            distorted = self.local_geometry.points_wcs_ctwcc(permutation=permutation)
+            info = finder_module.symmetry_measure(
+                points_distorted=distorted, points_perfect=points_perfect
+            )
+            info["translation_vector"] = self.local_geometry.centroid_with_centre
+            measures.append(info)
+            algorithms.append("APPROXIMATE_FALLBACK")
+        return (
+            measures,
+            permutations,
+            algorithms,
+            local2perfect_maps,
+            perfect2local_maps,
+        )
+
+
+class BatchedLocalGeometryFinder(SeededLocalGeometryFinder):
     """``LocalGeometryFinder`` scoring each separation plane's orderings at once."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

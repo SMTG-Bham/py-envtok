@@ -30,7 +30,7 @@ from pymatgen.core.structure import Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from envtok.profiles.reference import GeometrySettings, MeasureSettings
-from envtok.tokenizer.chemenv import make_finder
+from envtok.tokenizer.chemenv import SeededLocalGeometryFinder, make_finder
 from envtok.tokenizer.measures import (
     UNDEFINED_MEASURES,
     ContactMeasures,
@@ -477,7 +477,9 @@ class GeometryEngine:
             atom_index=site_index,
         )
 
-    def analyse(self, structure: Structure) -> StructureGeometry:
+    def analyse(
+        self, structure: Structure, *, random_seed: int | None = None
+    ) -> StructureGeometry:
         """Analyse every representative site of a structure.
 
         Third-party warnings (for example CrystalNN's missing oxidation states)
@@ -487,6 +489,9 @@ class GeometryEngine:
 
         Args:
             structure: The original structure with the ``magmom`` site property.
+            random_seed: Per-record random fallback seed, or ``None`` to use
+                pymatgen's unseeded fallback. Applies only to verified upstream
+                fallback code and does not change NumPy's global RNG.
 
         Returns:
             The geometric analysis.
@@ -494,6 +499,8 @@ class GeometryEngine:
         # Finalise unrelated garbage first, and ignore ResourceWarnings, so
         # warnings raised by other code cannot leak into this record.
         gc.collect()
+        if isinstance(self.finder, SeededLocalGeometryFinder):
+            self.finder.random_seed = random_seed
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             warnings.simplefilter("ignore", ResourceWarning)
