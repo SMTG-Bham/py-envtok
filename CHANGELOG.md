@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-15
+
+On the 1,024-structure OMat24 sample, eight-worker tokenisation took 12.57 s
+after the second round of optimisations, down from 25.18 s after the first.
+All four output tables matched byte for byte at the same partition size.
+The median repeat run on 512 OMol25 records fell from 1.546 s to 0.875 s.
+[Periodic benchmarks](docs/periodic-plan.md#plane-search-and-voronoi-results)
+· [Molecular benchmarks](docs/molecular.md#feature-cache-and-target-tables)
+
+### Periodic tokenisation and input checks
+
 - Staged compressed XYZ inputs with `checksum: full` recheck the content
   once per pass, even when a replacement preserves all file timestamps.
   Individual reads reuse the verified copy. (#35)
@@ -19,12 +30,15 @@
   restricted scoring in CI. [Timings and equivalence](docs/periodic-plan.md#chemenv-timing-and-equivalence)
 - Reuse cross products during plane construction, score consecutive planes
   in bounded batches, and visit only central Voronoi ridges. Keep the
-  independent prominence search for the extended cutoff. (#41–#44)
+  independent prominence search for the extended cutoff. (#41, #42, #43, #44)
 - Reuse the winning symmetry measure and build the requested neighbour
   condition for verified light strategies. Recover the original neighbour
   index before a random fit. (#45, #46)
 - Document [worker and batch tuning](docs/periodic-plan.md#choosing-workers-and-batch-size)
   with OMat24 timings. (#47)
+
+### Molecular selection
+
 - Resume molecular selections from verified candidate metadata and skip
   distance searches for environments that are their own witnesses. (#48, #49)
 
