@@ -233,6 +233,33 @@ def test_inconsistent_pools_are_rejected(changes: dict[str, Any]) -> None:
         geometry.nearest_selected_distances(pool, [])
 
 
+@pytest.mark.parametrize("use_pool", [False, True])
+def test_selected_samples_skip_search_but_still_validate(
+    use_pool: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = {"a": [("x", vector(0, 0)), ("x", vector(1, 0))]}
+    descriptors = as_pool(rows, 2, 0) if use_pool else rows
+    expected = reference.nearest_selected_distances(rows, ["a"])
+    calls = 0
+    original = geometry._ClassRows.block
+
+    def checked(self: Any, key: Any) -> Any:
+        nonlocal calls
+        # Only the validation scan should be left, with no query gathers.
+        assert isinstance(key, slice)
+        calls += 1
+        return original(self, key)
+
+    monkeypatch.setattr(geometry._ClassRows, "block", checked)
+    assert geometry.nearest_selected_distances(descriptors, ["a"]) == expected
+    assert calls == 1
+    rows["a"][0][1][0] = np.nan
+    with pytest.raises(ConfigError, match="finite"):
+        geometry.nearest_selected_distances(
+            as_pool(rows, 2, 0) if use_pool else rows, ["a"]
+        )
+
+
 def test_nonfinite_pool_vectors_are_rejected() -> None:
     pool = pool_with(vectors=np.asarray([[1, 0, 0], [np.nan, 0, 0]], np.float32))
     with pytest.raises(ConfigError, match="finite"):

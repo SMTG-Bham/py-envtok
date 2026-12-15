@@ -437,13 +437,18 @@ def nearest_selected_distances(
         (class_id, position)
         for _, class_id, position in heapq.nsmallest(sample_size, environments())
     ]
-    by_class: dict[str, list[int]] = defaultdict(list)
-    for index, (class_id, _) in enumerate(samples):
-        by_class[class_id].append(index)
     nearest: list[float | None] = [None] * len(samples)
     # Every class indexes the same record names, so mark the selection once.
     names = next(iter(classes.values())).names if classes else ()
     chosen = np.fromiter((name in selected for name in names), dtype=bool)
+    by_class: dict[str, list[int]] = defaultdict(list)
+    for index, (class_id, position) in enumerate(samples):
+        # A selected environment is its own witness, including zero vectors.
+        # Retain its sample position and still validate every block below.
+        if chosen[classes[class_id].records[position]]:
+            nearest[index] = 0.0
+        else:
+            by_class[class_id].append(index)
     for class_id, rows in classes.items():
         indices = by_class.get(class_id, [])
         queries = (
@@ -457,8 +462,11 @@ def nearest_selected_distances(
         buffered = 0
         for start, stop in chunks:
             # Every chunk is converted, which also checks every vector is finite.
-            block = rows.block(slice(start, stop))[witness[start:stop]]
-            if indices and len(block):
+            block = rows.block(slice(start, stop))
+            if not indices:
+                continue
+            block = block[witness[start:stop]]
+            if len(block):
                 pending.append(block)
                 buffered += len(block)
             if pending and (buffered >= chunks[0][1] or stop == len(rows)):
