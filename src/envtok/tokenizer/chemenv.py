@@ -17,7 +17,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -27,6 +27,8 @@ from pymatgen.analysis.chemenv.coordination_environments import (
     coordination_geometry_finder as finder_module,
 )
 from typing_extensions import override
+
+from envtok.tokenizer.planes import separations
 
 if TYPE_CHECKING:
     from envtok.profiles.reference import GeometrySettings
@@ -80,6 +82,38 @@ _CUTOFF_METHODS = {
         "390ec70dda93befd8061e6164bc0557ceb034572b064c582e7501900b93d5570"
     ),
 }
+
+
+_PLANE_METHODS = {
+    "collinear": "116433fa1643ba2704ae7de58ef75518587517e3e4ad3520ff898dfd994c26a0",
+    "Plane.from_3points": (
+        "15aa4654844c06fc290afb562111d08d88331547cd31ea03ffab15c2af7299f5"
+    ),
+    "Plane.__init__": (
+        "6c442f11d07eb3aea7e1832f7e48ec8bfdb97adaa68489ffb043c75eca9d9836"
+    ),
+    "Plane.orthonormal_vectors": (
+        "52a3401bffa30ea041b4f20aa189b858e4683d640f5fb3119bb3782074f853f7"
+    ),
+    (
+        "LocalGeometryFinder."
+        "coordination_geometry_symmetry_measures_separation_plane_optim"
+    ): ("bdee3eb0eb544b30f42848b159ad5a681c52c47db7302a002f3aa98ad5fa37bd"),
+    "LocalGeometryFinder.coordination_geometry_symmetry_measures_sepplane_optim": (
+        "35fe4eb8f676b73ee6c6335f91752e5168e915d4f7ac446dc3fcc041b85df28a"
+    ),
+    "LocalGeometryFinder.get_coordination_symmetry_measures_optim": (
+        "0ce3edc4a12a17e13bd91ddd4879daf5a107b74ccb1ef38d61b757841157021e"
+    ),
+}
+_MAX_ORDERINGS = 1024
+_OPTIMIZED_SEARCH = 2
+
+
+@functools.cache
+def planes_supported() -> bool:
+    """Whether the upstream traversal and plane arithmetic match our search."""
+    return all(_source_digest(k) == v for k, v in _PLANE_METHODS.items())
 
 
 def _source_digest(qualname: str) -> str | None:
@@ -424,18 +458,10 @@ class BatchedLocalGeometryFinder(RecordLocalGeometryFinder):
             self._projections[key] = cached
         return cached[1]
 
-    @override
-    def _cg_csm_separation_plane_optim2(
-        self,
-        coordination_geometry: Any,
-        sepplane: Any,
-        local_plane: Any,
-        points_perfect: Any = None,
-        separation_indices: Any = None,
-    ) -> tuple[list[dict[str, Any]], list[Any], list[str], bool]:
-        """Score every ordering of one separation plane; see pymatgen."""
+    def _permutations(
+        self, sepplane: Any, local_plane: Any, separation_indices: Any
+    ) -> npt.NDArray[np.intp] | None:
         argref_separation = sepplane.argsorted_ref_separation_perm
-        geometry = self.local_geometry
         if sepplane.ordered_plane:
             separation_indices = [arr.astype(np.intp) for arr in separation_indices]
             if sepplane.ordered_point_groups[0]:
@@ -462,18 +488,116 @@ class BatchedLocalGeometryFinder(RecordLocalGeometryFinder):
         else:
             sep_perms = sepplane.permutations
         if not len(sep_perms):
-            return [], [], [], False
+            return None
 
-        permutations = separation_perm.take(self._ordering_array(sep_perms)).take(
-            argref_separation, axis=1
-        )
+        permutations: npt.NDArray[np.intp] = separation_perm.take(
+            self._ordering_array(sep_perms)
+        ).take(argref_separation, axis=1)
+        return permutations
+
+    def _score(
+        self, permutations: npt.NDArray[np.intp], points_perfect: Any
+    ) -> tuple[list[float], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        geometry = self.local_geometry
         # points_wcs_ctwcc(permutation): the centre, then the ordered neighbours.
         distorted = np.empty((len(permutations), permutations.shape[1] + 1, 3))
         distorted[:, 0] = geometry.points_wcs_ctwcc()[0]
         distorted[:, 1:] = geometry.points_wocs_ctwcc().take(permutations, axis=0)
         perfect = np.asarray(points_perfect, dtype=np.float64)
-        measures, scales, rotations = symmetry_measures(distorted, perfect)
-        translation = geometry.centroid_with_centre
+        return symmetry_measures(distorted, perfect)
+
+    def _plane_batches(
+        self, nb_set: Any, algorithm: Any
+    ) -> Iterator[npt.NDArray[np.intp]]:
+        """Bound SVD workspace while preserving the order of every permutation."""
+        packed: list[npt.NDArray[np.intp]] = []
+        size = 0
+        for plane, groups in separations(
+            self.local_geometry, self.allcg, nb_set, algorithm.separation
+        ):
+            rows = self._permutations(algorithm, plane, groups)
+            if rows is None:
+                continue
+            while size + len(rows) >= _MAX_ORDERINGS:
+                count = _MAX_ORDERINGS - size
+                packed.append(rows[:count])
+                yield np.concatenate(packed)
+                packed, size = [], 0
+                rows = rows[count:]
+            if len(rows):
+                packed.append(rows)
+                size += len(rows)
+        if packed:
+            yield np.concatenate(packed)
+
+    @override
+    def coordination_geometry_symmetry_measures_sepplane_optim(
+        self,
+        coordination_geometry: Any,
+        points_perfect: Any = None,
+        nb_set: Any = None,
+        optimization: int | None = None,
+    ) -> Any:
+        """Return block winners only inside the verified minimum-only fit.
+
+        The caller takes the first minimum across algorithms. Keeping the first
+        minimum per consecutive block preserves ties, even across boundaries.
+        Random searches still run separately for each empty algorithm.
+        """
+        if (
+            self._cutoffs is None
+            or optimization != _OPTIMIZED_SEARCH
+            or self.plane_safe_permutations
+            or not planes_supported()
+        ):
+            stock: Any = super().coordination_geometry_symmetry_measures_sepplane_optim
+            return stock(coordination_geometry, points_perfect, nb_set, optimization)
+        results: list[dict[str, Any]] = []
+        permutations, algorithms, to_model, to_local = [], [], [], []
+        for algorithm in coordination_geometry.algorithms:
+            before = len(results)
+            for rows in self._plane_batches(nb_set, algorithm):
+                measures, scales, rotations = self._score(rows, points_perfect)
+                index = np.argmin(measures)
+                best = rows[index].copy()
+                results.append(
+                    {
+                        "symmetry_measure": measures[index],
+                        "scaling_factor": scales[index],
+                        "rotation_matrix": rotations[index].copy(),
+                        "translation_vector": self.local_geometry.centroid_with_centre,
+                    }
+                )
+                permutations.append(best)
+                algorithms.append(algorithm.algorithm_type)
+                to_model.append({point: i for i, point in enumerate(best)})
+                to_local.append(dict(enumerate(best)))
+            if len(results) == before:
+                fallback = self.coordination_geometry_symmetry_measures_fallback_random(
+                    coordination_geometry, points_perfect=points_perfect
+                )
+                results.extend(fallback[0])
+                permutations.extend(fallback[1])
+                algorithms.extend(fallback[2])
+                to_model.extend(fallback[3])
+                to_local.extend(fallback[4])
+        return results, permutations, algorithms, to_model, to_local
+
+    @override
+    def _cg_csm_separation_plane_optim2(
+        self,
+        coordination_geometry: Any,
+        sepplane: Any,
+        local_plane: Any,
+        points_perfect: Any = None,
+        separation_indices: Any = None,
+    ) -> tuple[list[dict[str, Any]], list[Any], list[str], bool]:
+        """Score every ordering of one separation plane; see pymatgen."""
+        permutations = self._permutations(sepplane, local_plane, separation_indices)
+        if permutations is None:
+            return [], [], [], False
+        measures, scales, rotations = self._score(permutations, points_perfect)
+        translation = self.local_geometry.centroid_with_centre
         results = [
             {
                 "symmetry_measure": measure,

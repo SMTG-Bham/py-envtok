@@ -307,3 +307,37 @@ def test_a_blas_that_sums_differently_falls_back_to_the_stock_finder(
 
     monkeypatch.setattr(chemenv, "symmetry_measures", drifting)
     assert not chemenv.batched_supported()
+
+
+def test_cross_plane_minima_match_every_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert chemenv.planes_supported()
+    # Force splits within planes as well as across them. Compare all winner
+    # fields, including ties, maps and the random fallback, with the old path.
+    monkeypatch.setattr(chemenv, "_MAX_ORDERINGS", 7)
+    _, finder = finders(safe=False)
+    for symbol in dict.fromkeys(symbol for symbol, _ in plane_cases()):
+        finder.setup_test_perfect_environment(symbol)
+        model = finder.allcg.get_geometry_from_mp_symbol(symbol)
+        perfect = finder_module.AbstractGeometry.from_cg(
+            model, centering_type="centroid", include_central_site_in_centroid=True
+        ).points_wcs_ctwcc()
+        results = []
+        for cutoffs in (None, REFERENCE_723696D.geometry):
+            finder._cutoffs = cutoffs
+            output = finder.coordination_geometry_symmetry_measures_sepplane_optim(
+                model, perfect, SimpleNamespace(local_planes={}, separations={}), 2
+            )
+            index = np.argmin([row["symmetry_measure"] for row in output[0]])
+            results.append([column[index] for column in output])
+        assert same(*results), symbol
+
+
+def test_changed_plane_source_disables_cross_plane_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(chemenv._PLANE_METHODS, "Plane.__init__", "changed")
+    chemenv.planes_supported.cache_clear()
+    try:
+        assert not chemenv.planes_supported()
+    finally:
+        chemenv.planes_supported.cache_clear()
