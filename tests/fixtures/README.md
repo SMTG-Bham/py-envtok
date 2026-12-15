@@ -9,7 +9,9 @@ All 128 parents are distinct and disjoint from the 40 in the
 [bundled example](../../examples/omat24/small-sample/README.md).
 
 The default cutoff comparison runs the synthetic corpus and five real cells.
-To check both cutoffs on every OMat24 fixture against full scoring, run
+The locked Python 3.14 CI job checks all 128 cells, comparing both cutoffs
+against full scoring and early selection against fitting both sets. To run
+the same checks locally, use
 
 ```bash
 ENVTOK_FULL_OMAT24=1 uv run pytest --no-cov tests/test_chemenv.py

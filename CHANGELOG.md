@@ -15,6 +15,8 @@
   analysis without forcing a full collection before every structure. (#38)
 - Choose between distinct default and extended neighbour sets before fitting
   the polyhedron, preserving the prominence test and fallback events. (#39)
+- Add 128 OMat24 test structures with distinct parents and compare full and
+  restricted scoring in CI. [Timings and equivalence](docs/periodic-plan.md#chemenv-timing-and-equivalence)
 
 ## 1.2.0 — 2026-12-15
 

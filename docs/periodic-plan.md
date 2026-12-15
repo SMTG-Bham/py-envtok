@@ -19,3 +19,69 @@ and selection only. [Scale measurements](specification.md#71-small-acceptance-ch
 Full-corpus geometry throughput, held-out learning curves and simulation
 accuracy remain open. Periodic hard budgets, repeated witnesses and a
 paper-specific profile are outside the implemented reference workflow.
+
+## ChemEnv timing and equivalence
+
+The December 2026 checks used two disjoint OMat24 samples. The first combines
+the [32 training and eight development structures](../examples/omat24/small-sample/README.md)
+in that order (279 sites). The [additional 128 structures](../tests/fixtures/README.md)
+contain 906 sites. All 168 structures completed without a failure. These are
+small cells from a single training shard.
+
+### Tokenisation wall time in seconds
+
+| Cumulative change | 40, serial | 40, four workers | 128, serial | 128, four workers |
+|---|---:|---:|---:|---:|
+| Original, `957f170` | 36.43 | 12.73 | 127.33 | 34.82 |
+| Seed each fallback fit, `15a2c09` | 35.87 | 12.44 | 125.36 | 34.92 |
+| Score only the two cutoffs, `adbd688` | 9.28 | 3.95 | 29.77 | 9.50 |
+| Isolate finaliser warnings, `2f12b98` | 8.04 | 3.56 | 25.12 | 8.21 |
+| Choose the cutoff before fitting, `bea2383` | 7.79 | 3.39 | 23.61 | 7.63 |
+| Also isolate warning setup and restore the seed, `91ed33d` | 7.38 | 3.41 | 23.49 | 8.73 |
+
+To reproduce the record IDs and seeds, concatenate `train.extxyz` and
+`development.extxyz` into `bundled.extxyz` for the 40 structures. Use
+`tests/fixtures/omat24.extxyz` as written for the 128. Load each file with
+`Corpus.from_extxyz(path, dataset="omat24", revision="sample", split="train")`.
+
+Each time is one local run of `Tokenizer.tokenize` with a fresh cache,
+four records per batch, neighbour output enabled and one native thread per
+worker. The times include reading XYZ, starting workers and committing
+Parquet partitions. Indexing and selection are separate stages. The machine
+used an Intel Core i7-14700KF, Linux, CPython 3.14.10, NumPy 2.4.6,
+pymatgen 2026.10.24 and pymatgen-core 2026.10.31. Other tests ran during
+some measurements, so small differences in wall time can reflect machine load.
+
+The original serial and four-worker runs disagreed on the raw CSM at one
+`SH:13` site in the 40 structures and seven in the 128. All 1,185 site
+tokens matched across the original and seeded runs. From the seeded
+full-scoring baseline onward, the structures, sites, neighbours and failures
+Parquet files matched byte for byte at every stage and both worker counts.
+The [expanded regression check](../tests/fixtures/README.md) also compares
+both light environments, including CSM bits, symbols, neighbour indices and
+periodic images. The golden tokens and discrepancy list are unchanged.
+
+### Garbage collection time per structure in milliseconds
+
+| Sample | Full collection, serial | Callback, serial | Full collection, four workers | Callback, four workers |
+|---|---:|---:|---:|---:|
+| 40 structures | 35.42 | 4.41 | 36.67 | 5.65 |
+| 128 structures | 36.72 | 3.56 | 39.69 | 3.80 |
+
+GC callbacks timed every collection during `GeometryEngine.analyse` before
+and after #38. The table sums collection time over workers and divides by
+record count. Collecting generation 0 or 1 left a deliberately promoted
+cycle to warn during the next full collection. The temporary warning filter
+excluded that finaliser while preserving both ordinary warnings around it.
+
+### Choosing before fitting
+
+Two paired passes timed `GeometryEngine.analyse` in one process, alternating
+which method went first for each record and reversing that order on the second
+pass. Both methods used the same per-record seed. Site descriptors, selected
+cutoffs, warnings and events matched exactly.
+
+| Sample | Fits before → after | Both cutoffs, seconds | Early choice, seconds |
+|---|---:|---:|---:|
+| 40 structures | 358 → 279 | 7.80, 7.75 | 7.23, 7.27 |
+| 128 structures | 1,172 → 906 | 25.14, 25.03 | 22.90, 23.01 |

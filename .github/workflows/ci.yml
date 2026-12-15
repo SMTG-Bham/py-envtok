@@ -88,6 +88,12 @@ jobs:
         if: matrix.resolution == 'locked' && matrix.extras == 'base'
         run: uv run --locked --no-default-groups --group test pytest
 
+      - name: Compare ChemEnv fits on all 128 additional OMat24 structures
+        if: matrix.resolution == 'locked' && matrix.extras == 'base' && matrix.python-version == '3.14'
+        env:
+          ENVTOK_FULL_OMAT24: "1"
+        run: uv run --locked --no-default-groups --group test pytest --no-cov tests/test_chemenv.py
+
       - name: Test the real molecular descriptor backends
         if: matrix.extras == 'molecular'
         run: |
