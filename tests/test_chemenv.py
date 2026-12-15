@@ -241,3 +241,27 @@ def test_reference_only_fits_keep_the_same_measures(
     assert right[2] is None
     assert _light_sites(left[0]) == _light_sites(right[0])
     assert _light_sites(left[1]) == _light_sites(right[1])
+
+
+def test_restricted_conditions_restore_the_original_random_slot(
+    engine: GeometryEngine, omat24_frames: list[Atoms], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Native row 92 has a CN 6 set whose index changes when conditions 2 to 4
+    # are omitted. Force the lazy seed lookup even for a non-random model.
+    atoms = next(a for a in omat24_frames if a.info["source_row_key"] == 92)
+    structure = geometry_structure(atoms, np.zeros(len(atoms)))
+    finder = engine.finder
+    seen = []
+    original = finder._fit_reference
+
+    def probe(se: Any, neighbours: Any) -> None:
+        original(se, neighbours)
+        if len(neighbours) == 6:
+            seen.append((finder._set_key, finder._fallback_key()))
+            assert finder._fallback_key() == seen[-1][1]
+
+    monkeypatch.setattr(finder, "_fit_reference", probe)
+    _, _, event = engine.light_environments(structure, [16])
+    assert event is None
+    assert seen == [((16, 6, 1), (16, 6, 2))]
+    assert finder._restricted_set is None

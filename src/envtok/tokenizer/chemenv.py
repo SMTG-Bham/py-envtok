@@ -377,6 +377,7 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
 
     record_seed: int = 0
     _set_key: tuple[int, int, int] = (0, 0, 0)
+    _restricted_set: Any = None
     _cutoffs: GeometrySettings | None = None
     _prefer_extended: PreferExtended | None = None
 
@@ -434,6 +435,7 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             self._cutoffs = None
             self._prefer_extended = None
             self._wanted.clear()
+            self._restricted_set = None
 
     def _light_environments(
         self, settings: GeometrySettings, indices: list[int]
@@ -455,20 +457,19 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
             normalized_distance_tolerance=settings.voronoi_normalized_distance_tolerance,
             normalized_angle_tolerance=settings.voronoi_normalized_angle_tolerance,
         )
-        se: Any = StructureEnvironments(
-            voronoi=self.detailed_voronoi,
-            valences=self.valences,
-            sites_map=self.sites_map,
-            equivalent_sites=self.equivalent_sites,
-            ce_list=[None] * count,
-            structure=self.structure,
-        )
+        se = self._empty_environments()
         single = (
             settings.symmetry_measure_type == _REFERENCE_MEASURE
             and reference_measure_supported()
         )
+        condition = settings.additional_condition
+        restrict = single and condition in se.AC.ALL
         for i in sites:
-            se.init_neighbors_sets(isite=i, valences=self.valences)
+            se.init_neighbors_sets(
+                isite=i,
+                valences=self.valences,
+                additional_conditions=[condition] if restrict else None,
+            )
             wanted = _cutoff_sets(se, i, settings, self._prefer_extended)
             for cn, sets in se.neighbors_sets[i].items():
                 for index, neighbours in enumerate(sets):
@@ -476,6 +477,7 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
                         continue
                     self._set_key = (i, cn, index)
                     if single:
+                        self._restricted_set = neighbours if restrict else None
                         self._fit_reference(se, neighbours)
                     else:
                         LocalGeometryFinder.update_nb_set_environments(
@@ -488,6 +490,28 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
                             optimization=settings.optimization,
                         )
         return se
+
+    def _empty_environments(self) -> Any:
+        return StructureEnvironments(
+            voronoi=self.detailed_voronoi,
+            valences=self.valences,
+            sites_map=self.sites_map,
+            equivalent_sites=self.equivalent_sites,
+            ce_list=[None] * len(self.structure),
+            structure=self.structure,
+        )
+
+    def _fallback_key(self) -> tuple[int, int, int]:
+        # Other conditions can insert different sets of the same size ahead
+        # of this one. Recover the original slot only when a fit needs an RNG.
+        if self._restricted_set is not None:
+            isite, cn, _ = self._set_key
+            full = self._empty_environments()
+            full.init_neighbors_sets(isite=isite, valences=self.valences)
+            slot = full.neighbors_sets[isite][cn].index(self._restricted_set)
+            self._set_key = (isite, cn, slot)
+            self._restricted_set = None
+        return self._set_key
 
     def _fit_reference(self, se: Any, neighbours: Any) -> None:
         """Store only the measure consumed by the two light strategies.
@@ -569,7 +593,7 @@ class RecordLocalGeometryFinder(LocalGeometryFinder):
         rng = np.random.default_rng(
             [
                 self.record_seed,
-                *self._set_key,
+                *self._fallback_key(),
                 *coordination_geometry.mp_symbol.encode(),
             ]
         )
