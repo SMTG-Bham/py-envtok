@@ -354,8 +354,12 @@ def test_geometry_events_iterate(structure: Any, engine: GeometryEngine) -> None
     assert analysis.symmetry_status == "ok"
 
 
+@pytest.mark.parametrize("during_setup", [False, True])
 def test_old_cycles_do_not_warn_on_behalf_of_a_record(
-    structure: Any, engine: GeometryEngine, monkeypatch: pytest.MonkeyPatch
+    structure: Any,
+    engine: GeometryEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    during_setup: bool,
 ) -> None:
     finalised = []
 
@@ -373,6 +377,12 @@ def test_old_cycles_do_not_warn_on_behalf_of_a_record(
         warnings.warn("current record", stacklevel=2)
         return geometry.StructureGeometry([0], "ok", "ok")
 
+    simplefilter = warnings.simplefilter
+
+    def collect_during_setup(*args: Any, **kwargs: Any) -> None:
+        simplefilter(*args, **kwargs)
+        gc.collect()  # Even allocating the warning filters can trigger GC.
+
     monkeypatch.setattr(engine, "_analyse", collect_during_analysis)
     callbacks = gc.callbacks.copy()
     with warnings.catch_warnings():
@@ -380,6 +390,8 @@ def test_old_cycles_do_not_warn_on_behalf_of_a_record(
         old = OldCycle()
         gc.collect()  # Promote the cycle while it is still reachable.
         del old
+        if during_setup:
+            monkeypatch.setattr(warnings, "simplefilter", collect_during_setup)
         result = engine.analyse(structure)
     assert finalised == [True]
     assert result.warnings == {"UserWarning: current record": 2}

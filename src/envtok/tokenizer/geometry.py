@@ -503,26 +503,29 @@ class GeometryEngine:
         Returns:
             The geometric analysis.
         """
-        self.finder.record_seed = seed
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            warnings.simplefilter("ignore", ResourceWarning)
-            # A collection can run finalisers from any previous record. Discard
-            # just that interval, without changing the caller's GC policy.
-            start = 0
+        # Register before installing the filters. Their own allocations can
+        # trigger finalisers from a previous record.
+        caught: list[warnings.WarningMessage] = []
+        start = 0
 
-            def discard_finalisers(phase: str, _info: dict[str, int]) -> None:
-                nonlocal start
-                if phase == "start":
-                    start = len(caught)
-                else:
-                    del caught[start:]
+        def discard_finalisers(phase: str, _info: dict[str, int]) -> None:
+            nonlocal start
+            if phase == "start":
+                start = len(caught)
+            else:
+                del caught[start:]
 
-            gc.callbacks.append(discard_finalisers)
-            try:
+        previous_seed = self.finder.record_seed
+        gc.callbacks.append(discard_finalisers)
+        try:
+            self.finder.record_seed = seed
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                warnings.simplefilter("ignore", ResourceWarning)
                 result = self._analyse(structure)
-            finally:
-                gc.callbacks.remove(discard_finalisers)
+        finally:
+            gc.callbacks.remove(discard_finalisers)
+            self.finder.record_seed = previous_seed
         counts = Counter(
             f"{w.category.__name__}: {str(w.message).splitlines()[0][:160]}"
             for w in caught

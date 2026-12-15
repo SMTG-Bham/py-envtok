@@ -50,9 +50,12 @@ def test_fallback_is_reproducible_per_record(
         assert [s.geometry for s in result.sites[:4]] == ["SH:13"] * 4
         return np.array([s.csm for s in result.sites], dtype=np.float64).tobytes()
 
+    structure = geometry_structure(atoms, np.zeros(len(atoms)))
+    before = _light_sites(engine.light_environments(structure, [0])[0])
     first = raw("1")
     assert raw("2") != first
     assert raw("1") == first
+    assert _light_sites(engine.light_environments(structure, [0])[0]) == before
 
 
 def test_changed_fallback_uses_upstream_and_invalidates_cache(
