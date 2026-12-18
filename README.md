@@ -1,20 +1,20 @@
 # py-envtok
 
-EnvTok selects whole structures from atomistic datasets and exports their original
-geometries and labels. The periodic workflow fits classes of local chemical
-environments to a training pool, then selects structures to cover those classes
-at low atom cost. Its audit reports which classes and detailed tokens survived
-and how many structures and atoms you kept. Evaluate predictive accuracy on
-held-out data when using a subset for training.
+**Which structures can you leave out of a training set and still cover its local chemistry?**
 
-The stable periodic profile follows the EnvTok reference implementation at
-commit `723696d`. The experimental molecular profile also protects charge and
-spin and supports a hard atom budget.
+EnvTok describes each atom's surroundings, groups similar environments and
+selects whole structures that cover those groups. You get the original
+geometries and labels, a reason for each selection and a report showing
+which details survived.
+
+- **Periodic materials** · Cover the environments in your training split while
+  keeping the atom count low. [Try the example](#quick-start)
+- **Finite molecules** · Protect charge, spin and electronic state, with an
+  optional hard atom budget. [Try the experimental workflow](#molecules-experimental)
 
 ## Install
 
-Use standard CPython 3.11–3.14. The distribution is `py-envtok` and the import
-and command are both `envtok`. Install from a source checkout in your Python environment.
+Use CPython 3.11–3.14. The checkout includes the sample data for both workflows.
 
 ```bash
 git clone https://github.com/SMTG-Bham/py-envtok.git
@@ -23,19 +23,33 @@ python -m pip install .
 envtok --version
 ```
 
-For a published wheel, pass its path to pip. For a release available on PyPI,
-use `python -m pip install py-envtok`. If upgrading from a wheel distributed
-as `envtok`, uninstall that distribution first because both provide the same
-module and command.
+<details>
+<summary>Install optional readers, molecular tools or a development environment</summary>
 
-Install `'.[omat24]'` for native ASE-LMDB input, `'.[molecular]'` for RDKit and
-DScribe, or `'.[omat24,molecular]'` for both. For development, run
-`uv sync --locked` in the checkout with uv 0.13.6 or newer. The checkout
-defaults to Python 3.14. A Conda setup is also available. [Development environments](https://github.com/SMTG-Bham/py-envtok/blob/main/build_tools/README.md#conda-environment)
+Run these commands from the checkout. Choose the extras your data needs.
+
+| Task | Install |
+|---|---|
+| Read native OMat24 ASE-LMDB shards | `python -m pip install '.[omat24]'` |
+| Use RDKit and DScribe for molecules | `python -m pip install '.[molecular]'` |
+| Read and write indexed HDF5 | `python -m pip install '.[hdf5]'` and [configure your codec](#hdf5-exchange) |
+| Use all three | `python -m pip install '.[omat24,molecular,hdf5]'` |
+
+For a published release, use `python -m pip install py-envtok` or pass a
+wheel path to pip. The Python import and command are both `envtok`. If you
+installed an older distribution named `envtok`, uninstall it first to avoid
+a conflict.
+
+For development, run `uv sync --locked` with uv 0.13.6 or newer. The checkout
+defaults to Python 3.14. [Conda setup and contributor checks](https://github.com/SMTG-Bham/py-envtok/blob/main/build_tools/README.md#conda-environment)
+
+</details>
 
 ## Quick start
 
-Run the bundled periodic example from the repository root.
+Run the bundled 20-structure periodic example from the repository root.
+`inspect` checks the input, including labels and splits. `run` selects the
+subset, audits it and writes the structures.
 
 ```bash
 config=examples/quickstart/config.yaml
@@ -43,43 +57,60 @@ envtok inspect --config "$config" --sample 20
 envtok run --config "$config"
 ```
 
-At a minimum support of two structures, the example keeps **16 of 20 structures
-and 56 of 76 atoms**. They cover **26 of 26 fitted classes** and **32 of 33
-distinct full tokens**. Open `report.html` in the directory printed as
-`selection`. It also contains the original selected structures in
-`subset.extxyz`, their IDs in export order in `selected_ids.txt`, and the
-audit counts in `coverage.json`. [Read the report and compare random subsets](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/quickstart/README.md)
+Open **`report.html`** in the directory printed as `selection`. You'll find
+**`subset.extxyz`** alongside it. EnvTok keeps 56 atoms. How much would a
+random sample cover if it could use up to 56 atoms?
 
-### Python API
+| Selection | Structures kept | Atoms kept | Classes covered | Distinct full tokens covered |
+|---|---:|---:|---:|---:|
+| EnvTok | 16 / 20 | 56 / 76 | **26 / 26** | 32 / 33 |
+| Random, seed 0 | 16 / 20 | 56 / 76 | 25 / 26 | 30 / 33 |
+| Random, seed 1 | 13 / 20 | 55 / 76 | 22 / 26 | 24 / 33 |
+| Random, seed 2 | 16 / 20 | 56 / 76 | 23 / 26 | 30 / 33 |
 
-With the installed package, this example creates its own input in memory.
+**Why 26 out of 26 but only 32 out of 33?** A *token* describes a single
+site in detail. A *class* can group several tokens when individual ones
+occur too rarely. Here the subset covers every class and misses one
+detailed token. To measure predictive accuracy, evaluate your trained model
+on held-out data.
 
-```python
-from pathlib import Path
+<details>
+<summary>Find out why a structure was kept and reproduce the random comparison</summary>
 
-from ase.build import bulk
-from envtok import Corpus, CoverageBuilder, Selector, Tokenizer
+| File in the selection directory | What to look for |
+|---|---|
+| `selected_ids.txt` | Record IDs in the same order as the exported frames. |
+| `selected_manifest.parquet` | Each record's source, atom count and selection reason. |
+| `coverage.json` | Eligible records, class and token counts, required signatures and processing failures. |
+| `config.resolved.yaml` and `provenance.json` | The settings and software used for the run. |
 
-frames = [bulk("Al", "fcc", a=a, cubic=True) for a in (4.03, 4.05, 4.07)]
-corpus = Corpus.from_atoms(frames, name="al-demo", revision="v1", split="train")
-workdir = Path("al-demo")
-cache = Tokenizer(profile="reference-723696d").run(corpus, workdir)
-classes = CoverageBuilder(min_structure_support=2).fit(cache, split="train")
-selection = Selector(mode="cover", cost="atoms").select(classes)
-selection.validate()
-output = selection.write_manifest(workdir / "selection")
-selection.export(output / "subset.extxyz", format="extxyz", corpus=corpus)
+Nine structures were the only suppliers of a required class. The selector
+added four more to cover the remaining classes and three to restore required
+combinations of elements and local geometry.
+
+Replace `<fingerprint>` with the suffix from the printed `selection` path.
+Compare three random seeds against the same fitted classes.
+
+```bash
+run_dir="runs/quickstart/selection-T2-<fingerprint>"
+envtok baseline --run "$run_dir" --seeds 0 1 2
 ```
 
-Use `Corpus.from_source(config_path)` to load a YAML source. File-based factories
-accept `dataset`, `revision` and `split`. For a one-shot iterator, pass
-`spool_to="runs/source.extxyz"` to `Corpus.from_atoms` so export and restart can
-retrieve the frames.
+Check `baselines/summary.json` for the actual atom counts. Whole structures
+can leave a few atoms of the budget unused.
+[Read the report and inspect individual records](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/quickstart/README.md)
+
+</details>
 
 ## Configure your dataset
 
-Save this periodic configuration as `dataset.yaml` next to your `data/`
-directory. Source and work paths resolve relative to the YAML file.
+For a periodic training file at `data/train.extxyz`, save this as
+`dataset.yaml` alongside the `data/` directory. Paths in the configuration
+are relative to the YAML file.
+
+**Check the split before running.** The periodic workflow fits classes on
+`train` by default. If the file contains multiple splits, use
+`source.split_key` to read the split from each structure.
 
 ```yaml
 schema_version: 1
@@ -90,79 +121,244 @@ source:
   revision: v1
   split: train
 coverage:
-  min_structure_support: 100
+  min_structure_support: 2
 execution:
   workdir: runs/my-dataset
 output:
   format: extxyz
 ```
 
-| Setting | Effect |
-|---|---|
-| `source.adapter` | Read extended XYZ (including gzip, bzip2 and xz), an ASE database (`asedb`), or native OMat24 shards (`omat24`). IDs include the dataset, revision, shard and source key by default. |
-| `source.split` / `split_key` | Assign one split or read it per record. Periodic sources default to `unsplit`, while `coverage.split` defaults to `train`. Set these to match the intended training pool. |
-| `coverage.min_structure_support` | Threshold *T* ≥ 2. Each distinct eligible training record counts once toward a signature's support. Unresolved tokens move to coarser classes and finally a per-element catchall. |
-| `execution.workers` / `execution.batch_size` | Each periodic worker processes a batch at a time. For small samples try 2–4 records per batch and allow several batches per worker. Changing batch size creates a separate cache. [Tuning and measurements](docs/periodic-plan.md#choosing-workers-and-batch-size) |
-| `corpus.invalid_record_policy` | The default `quarantine` excludes records with invalid sites from selection. Use `reference` to keep their sentinel tokens. The default `general` preset applies no element exclusions. |
-| `selection.stratify_by` | Fit and cover each metadata stratum separately, e.g. `[charge, method]`. To distinguish charge only at finer token levels, set `tokenizer.charge_policy: net_round` and supply numeric net charges under `tokenizer.charge_key` (default `charge`). |
-| `output.format` | Choose `extxyz`, `asedb`, or `none` for just the manifest and reports. Keep original sources available for later export. |
-
-The periodic selector adds required records and sole suppliers, then favours
-structures that cover the most new classes per atom. It prunes redundant
-structures and repairs missing presence signatures. Higher *T* can change which
-details survive, so compare actual costs across thresholds. Hard atom budgets
-are available in the molecular workflow. [Periodic specification](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/specification.md)
-
-## Command-line interface
-
 ```bash
 envtok inspect --config dataset.yaml
 envtok run --config dataset.yaml
+```
+
+<details>
+<summary>Choose a support threshold and compare subset sizes</summary>
+
+`coverage.min_structure_support` sets the minimum number of distinct eligible
+training structures that must share a signature. A structure with ten
+identical sites contributes one vote. At the example threshold of 2, a
+signature found in only one structure moves to a coarser level. The final
+fallback groups sites by element.
+
+The threshold must be at least 2 and defaults to 100 when omitted. Try a
+sweep to see how much detail each threshold retains. It reuses the token
+cache.
+
+```bash
 envtok sweep --config dataset.yaml --min-support 2 10 100
 ```
 
-To run periodic stages separately, use `tokenize`, `index`, then `select`, each
-with `--config dataset.yaml`. Tokenisation resumes committed batches by
-default. Changing *T* reuses the index. For parallel tokenisation, set
-`execution.workers` locally or finish all array shards before indexing a
-shared work directory. [SLURM example](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/slurm/tokenize_array.sbatch)
+In `runs/my-dataset/sweep_summary.json`, compare `selected_atoms` with
+`full_token_coverage`. Raising the threshold can increase or decrease
+the atom count.
 
-Use the selection directory printed by `run` or `select` as `run_dir` below.
-Keep its cache for subsequent audits. Add `-v` before a command for progress
-or `--help` after it for options.
+</details>
+
+<details>
+<summary>Choose formats, handle invalid records and separate charge states</summary>
+
+| Setting | How to use it |
+|---|---|
+| `source.adapter` | Choose `extxyz` (plain, gzip, bzip2 or xz), `asedb`, `omat24` or [`hdf5`](#hdf5-exchange). |
+| `source.name` and `source.revision` | Identify the dataset version. Default record IDs also include the shard and source key. |
+| `source.split` and `coverage.split` | The source defaults to `unsplit`. Set both to the split you want to fit when assigning one split to the whole file. |
+| `corpus.invalid_record_policy` | The default `quarantine` excludes records with invalid sites. Use `reference` to retain their sentinel tokens. The `general` preset allows all elements. |
+| `selection.required_records` | List eligible record IDs that must appear in the subset. |
+| `selection.stratify_by` | Use `[charge, method]` to fit and cover each combination separately. |
+| `tokenizer.charge_policy` | Use `net_round` to distinguish net charge at finer token levels. Supply numeric charges under `tokenizer.charge_key` (default `charge`). |
+| `output.format` | Choose `extxyz`, `asedb` or `hdf5`. Choose `none` to save just the selection and reports. |
+
+The stable periodic profile follows reference commit `723696d`. The selector
+starts with required records and sole suppliers, then favours structures
+that cover the most new classes per atom. It prunes redundant structures
+and restores missing presence signatures.
+[Periodic specification](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/specification.md) · [Differences from the paper](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/discrepancies.md)
+
+</details>
+
+## Command-line interface
+
+<details>
+<summary>Resume work, run stages separately or use multiple workers</summary>
+
+Use these stages to stop after tokenisation, build an index or write a
+selection without exporting structures.
+
+```bash
+envtok tokenize --config dataset.yaml
+envtok index --config dataset.yaml
+envtok select --config dataset.yaml
+```
+
+Tokenisation resumes from committed batches by default. For small samples,
+try 2–4 records per batch (`execution.batch_size`) and allow several batches
+per worker. Set `execution.workers` to control parallelism. Changing the
+batch size creates a separate cache. On a cluster, finish every array shard
+before indexing the shared work directory.
+[Worker tuning](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/periodic-plan.md#choosing-workers-and-batch-size) · [SLURM example](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/slurm/tokenize_array.sbatch)
+
+</details>
+
+<details>
+<summary>Reopen a selection, run the audit again or export to an ASE database</summary>
+
+Set `run_dir` to the directory printed as `selection` by `run` or `select`.
+Keep the cache for audits and the unchanged source files for export.
 
 ```bash
 envtok report --run "$run_dir"
 envtok export --run "$run_dir" --format asedb --output subset.db
-envtok baseline --run "$run_dir" --seeds 0 1 2
 ```
+
+Use `envtok -v run --config dataset.yaml` for progress or `envtok export --help`
+for export options.
+
+</details>
+
+## Python API
+
+<details>
+<summary>Build three aluminium cells with ASE and export a representative subset</summary>
+
+This example needs only the installed package. Each frame is a cubic
+aluminium cell with a slightly different lattice constant.
+
+```python
+from pathlib import Path
+
+from ase.build import bulk
+from envtok import Corpus, CoverageBuilder, Selector, Tokenizer
+
+frames = [bulk("Al", "fcc", a=a, cubic=True) for a in (4.03, 4.05, 4.07)]
+corpus = Corpus.from_atoms(frames, name="al-demo", revision="v1", split="train")
+workdir = Path("al-demo")
+
+cache = Tokenizer().run(corpus, workdir)
+classes = CoverageBuilder(min_structure_support=2).fit(cache, split="train")
+selection = Selector(mode="cover", cost="atoms").select(classes)
+report = selection.validate()
+print(report["structures"], report["classes"])
+
+output = selection.write_manifest(workdir / "selection")
+selection.export(output / "subset.extxyz", corpus=corpus)
+```
+
+This run selects one of the three structures and covers the single fitted
+class. Open `al-demo/selection/subset.extxyz` to see which cell it kept.
+
+For YAML input, use `Corpus.from_source("dataset.yaml")`. File-based
+constructors accept `dataset`, `revision` and `split`. For a one-shot iterator,
+pass `spool_to="runs/source.extxyz"` to `Corpus.from_atoms` so export and
+restart can retrieve the frames.
+[Python example with export checks](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/quickstart/quickstart.py)
+
+</details>
 
 ## Molecules (experimental)
 
-Use `profile: molecular_v1` with an extended XYZ source and a label namespace
-identifying its reference method. The profile protects charge, spin multiplicity
-and electronic state. It combines chemical tokens with local geometry. Set
-`selection.mode: budget` with exactly one of `atom_fraction` or `atom_budget`
-to cap selected atoms. For `mode: cover`, omit both.
+For finite molecules, `molecular_v1` protects charge, spin multiplicity,
+electronic state and reference method. Try a 25% atom budget on the
+bundled OMol25 sample.
 
 ```bash
-uv run --extra molecular envtok run --config examples/molecular/omol/config.yaml
-uv run --extra molecular envtok benchmark --config examples/molecular/omol/config.yaml
+python -m pip install '.[molecular]'
+envtok run --config examples/molecular/omol/config.yaml
 ```
 
-The bundled OMol run keeps 154 atoms within a 162-atom ceiling. Check
-`unmet_constraints` for missing mandatory targets even when the run succeeds.
-Geometry-region coverage, prototype overflow and nearest-selected distances
-measure different aspects of the selection. [Molecular guide and output fields](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/molecular.md)
+The run keeps **10 of 29 configurations** and uses **154 of 162 allowed
+atoms**. It covers all 15 mandatory targets and 80 of 133 modelled geometry
+regions. Check `complete` and `unmet_constraints` even when the command
+succeeds. A budget can leave mandatory targets uncovered.
+
+<details>
+<summary>Set a fixed budget, run without a ceiling or compare selectors</summary>
+
+Set `source.label_namespace` to the method that produced your labels.
+For a hard ceiling, choose `selection.mode: budget` with exactly one of
+`atom_budget` (an integer) or `atom_fraction` (a fraction of the eligible
+training atoms). To run without a ceiling, use `mode: cover` and omit both.
+
+```bash
+envtok benchmark --config examples/molecular/omol/config.yaml
+```
+
+Read `benchmarks.json` alongside `coverage.json`. Check how many sites fall
+outside the fitted prototype radii and how close each sampled environment
+is to a selected one. A subset can cover every modelled region while many
+sites still lie outside those regions.
+[Molecular guide and output fields](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/molecular.md)
+
+</details>
+
+## HDF5 exchange
+
+Run `python -m pip install '.[hdf5]'` and make your dataset's reader and
+writer available as an importable Python module. Set `ENVTOK_HDF5_CODEC`
+to that module's name in the environment that runs EnvTok, including
+worker processes. Use the same codec when resuming a run or exporting
+from a saved selection. If you change how the files are read, start in
+a fresh work directory.
+
+<details>
+<summary>Read indexed shards, map reference labels and export a subset</summary>
+
+For example, if your codec lives in `my_lab/io/structures.py`, use the
+following setting. Replace the example name with your own module path.
+
+```bash
+export ENVTOK_HDF5_CODEC=my_lab.io.structures
+```
+
+The module must supply `HDF5Structures(path)`, an indexed sequence of ASE
+frames with a `close()` method, and
+`write_hdf5(path, frames, allow_empty=True, encode_metadata=True)`.
+
+This periodic configuration reads a directory of shards. The label mappings
+apply to files with `REF_energy` in frame metadata and `REF_forces` in the
+per-atom arrays. Omit `label_sources` for standard ASE calculator results.
+
+```yaml
+schema_version: 1
+source:
+  adapter: hdf5
+  path: data/shards
+  revision: v1
+  split: train
+  label_sources:
+    energy: info:REF_energy
+    forces: arrays:REF_forces
+output:
+  format: hdf5
+```
+
+Use `Corpus.from_hdf5` for a periodic file or directory. For molecules,
+`iter_extxyz("train.h5", label_namespace="orca")` reads a single shard and
+`export_records` selects HDF5 from a `.h5` or `.hdf5` filename. To export
+a saved selection from either workflow, set `run_dir` to its directory.
+
+```bash
+envtok export --run "$run_dir" --format hdf5 --output subset.h5
+```
+
+The reader retrieves whole frames in selection order. HDF5 export rejects
+ASE constraints. Each frame keeps its per-atom arrays and Fermi metadata,
+including `REF_fermi_level`, raw and midpoint values, band edges, gap, units,
+reference, threshold, policy and convention. An explicit 0 eV remains
+distinct from a missing value when reordering frames or converting to
+extended XYZ.
+
+</details>
 
 ## Documentation and examples
 
-| To explore | Start here |
-|---|---|
-| Periodic token grammar, coarsening ladder and differences from the paper | [Specification](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/specification.md) · [Discrepancy log](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/discrepancies.md) |
-| Periodic compression on 1,024 OMat24 structures and parent-disjoint model evaluation | [Coverage and random comparisons](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/compression-demo/README.md) · [MACE training results](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/compression-demo/training.md) |
-| Molecular compression on 512 OMol25 configurations and composition-disjoint model evaluation | [Coverage and geometry resolution](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/compression-demo/README.md) · [MACE training results](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/compression-demo/training.md) |
-| Development, benchmarks and packaging | [Build tools](https://github.com/SMTG-Bham/py-envtok/blob/main/build_tools/README.md) · [Release procedure](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/releasing.md) · [Changelog](https://github.com/SMTG-Bham/py-envtok/blob/main/CHANGELOG.md) |
+| Explore | Selection and coverage | Held-out model evaluation |
+|---|---|---|
+| 1,024 OMat24 structures | [Support thresholds and random subsets](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/compression-demo/README.md) | [Separate parents across splits](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/compression-demo/training.md) |
+| 512 OMol25 configurations | [Geometry resolution and atom cost](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/compression-demo/README.md) | [Separate compositions across splits](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/compression-demo/training.md) |
+
+[Periodic reference](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/specification.md) · [Molecular guide](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/molecular.md) · [Build tools](https://github.com/SMTG-Bham/py-envtok/blob/main/build_tools/README.md) · [Release procedure](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/releasing.md) · [Changelog](https://github.com/SMTG-Bham/py-envtok/blob/main/CHANGELOG.md)
 
 ## Citing
 
@@ -178,23 +374,3 @@ The software uses the MIT License and includes notices for adapted code.
 
 The bundled OMat24 and OMol25 data use CC BY 4.0. Each sample records its
 source, attribution and transformations. [OMat24](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/omat24/small-sample/README.md) · [OMol25](https://github.com/SMTG-Bham/py-envtok/blob/main/examples/molecular/omol/README.md)
-
-## MACE-SCF HDF5 exchange
-
-Install `py-envtok[hdf5]` and add a current `mace-scf/src` checkout to
-`PYTHONPATH`. Set `source.adapter: hdf5` and `output.format: hdf5` to read
-and write `mace_scf.structures` v1. Use `Corpus.from_hdf5` for periodic
-data or `iter_extxyz("train.h5", label_namespace="orca")` for molecular
-data. Molecular `export_records` selects HDF5 by `.h5` or `.hdf5` suffix.
-The indexed adapter retrieves whole configurations in selection order.
-Map MACE labels explicitly with `energy: info:REF_energy` and
-`forces: arrays:REF_forces` under `label_sources`. ASE constraints are
-unsupported by this format and cause export to fail.
-
-Selection preserves the source frame's Fermi metadata. This includes
-`REF_fermi_level`, its raw and midpoint columns, band edges, gap, units,
-reference, threshold, policy and actual convention. EnvTok leaves the energy
-zero unchanged. An explicit 0 eV and an absent target remain distinct in HDF5
-and extended XYZ, including after a subset is reordered. Each frame keeps its
-own per-atom arrays, so atom and frame metadata stay aligned. Select the
-training policy upstream and validate the resulting dataset before training.

@@ -1,10 +1,19 @@
 # Discrepancy log
 
-The periodic profile `reference-723696d` follows the upstream code at
-`723696de2c26584b8a907ef900690c0caf3c7b68`. Differences that affect
-reproduction are listed below. [Periodic specification](specification.md)
+To reproduce a periodic selection, check the **coarsening ladder**, **eligible
+records** and **tie breaks** first. EnvTok's `reference-723696d` profile follows
+[the reference implementation](https://github.com/em819/omat24-chemenv-subset/tree/723696de2c26584b8a907ef900690c0caf3c7b68).
+The paper, the implementation and EnvTok differ in the following ways.
+[Periodic specification](specification.md)
 
 ## 1. Paper v1 versus the reference code
+
+The paper lists 13 rungs. The implemented ladder uses 33. This can change
+the class assigned to a rare token even when both methods start with the
+same geometry.
+
+<details>
+<summary>Compare the ladder, magnetic rounding, presence checks and element filters</summary>
 
 | Topic | Paper v1 (arXiv:2610.14392v1) | Reference code |
 |---|---|---|
@@ -18,7 +27,15 @@ reproduction are listed below. [Periodic specification](specification.md)
 test fixture maps to `R0A` under the code's ladder and `R8A_elem` under the
 paper's. A full `paper-v1` profile is unimplemented. [Coarsening tests](https://github.com/SMTG-Bham/py-envtok/blob/main/tests/test_coarsen.py)
 
+</details>
+
 ## 2. Modern stack versus the reference environment
+
+All token keys matched on the 20-structure fixture. Close to a bin boundary,
+small differences in the geometry fit can still change a token.
+
+<details>
+<summary>Check library versions, numerical tolerances and high-coordination fits</summary>
 
 The recorded comparison used Python 3.10.13, ASE 3.25.0, pymatgen 2025.6.14,
 NumPy 2.2.6, SciPy 1.15.3 and spglib 2.6.0 for the reference. The comparison
@@ -40,7 +57,24 @@ pymatgen versions. A different record ID, an unseeded upstream run or another
 stack can change a raw CSM and, near a bin boundary, the token.
 [Geometry checks](specification.md#11-geometry)
 
+</details>
+
 ## 3. Deliberate differences from the reference implementation
+
+EnvTok defaults to the `general` preset, quarantines invalid sites and breaks
+ties by stable record ID. For the reference study's element filters, invalid
+site policy and tie order, use these settings in your periodic YAML.
+
+```yaml
+corpus:
+  preset: omat24-study
+  invalid_record_policy: reference
+selection:
+  tie_break: natoms_then_native_id
+```
+
+<details>
+<summary>Compare record identity, selection, geometry, caching and token rules</summary>
 
 | Area | Package behaviour and consequence |
 |---|---|
@@ -61,3 +95,5 @@ stack can change a raw CSM and, near a bin boundary, the token.
 DuckDB 2.0 supplies the Arrow result API used here. The OMat24 extra requires
 LMDB 1.7.5 or later for CPython 3.14 wheel support. See the
 [project metadata](../pyproject.toml) for dependency bounds.
+
+</details>

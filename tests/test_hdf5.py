@@ -1,5 +1,6 @@
 """Codec boundary tests that also run in a minimal EnvTok installation."""
 
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock
@@ -20,15 +21,28 @@ from envtok.molecular.cli import _export_target
 from envtok.molecular.pipeline import MolecularPipeline
 
 
-def test_missing_codec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hdf5, "import_module", Mock(side_effect=ImportError()))
-    with pytest.raises(ConfigError, match="py-envtok"):
+def test_unconfigured_codec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ENVTOK_HDF5_CODEC", raising=False)
+    with pytest.raises(ConfigError, match="ENVTOK_HDF5_CODEC"):
+        hdf5.write_hdf5(tmp_path / "out.h5", [])
+
+
+@pytest.mark.parametrize(
+    ("module", "message"),
+    [("missing_hdf5_codec", "Cannot import"), ("sys", "HDF5Structures")],
+)
+def test_invalid_codec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: str, message: str
+) -> None:
+    monkeypatch.setenv("ENVTOK_HDF5_CODEC", module)
+    with pytest.raises(ConfigError, match=message):
         hdf5.write_hdf5(tmp_path / "out.h5", [])
 
 
 def test_hdf5_adapter_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     codec = Mock()
-    monkeypatch.setattr(hdf5, "import_module", Mock(return_value=codec))
+    monkeypatch.setenv("ENVTOK_HDF5_CODEC", "test_codec")
+    monkeypatch.setitem(sys.modules, "test_codec", codec)
 
     class Shard(list[Atoms]):
         def close(self) -> None:

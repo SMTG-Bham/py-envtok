@@ -14,7 +14,7 @@ import pytest
 from ase import Atoms, units
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.constraints import FixAtoms, FixBondLengths, FixCartesian
-from helpers import record_of
+from helpers import record_of, requires_hdf5
 
 from envtok.errors import ConfigError, DuplicateRecordError
 from envtok.molecular.data import (
@@ -569,8 +569,8 @@ def test_export_bad_dtype_is_atomic(tmp_path: Path) -> None:
     assert "Properties=species:S:1:pos:R:3" in handle.getvalue()
 
 
+@requires_hdf5
 def test_hdf5_selection_retrieval(tmp_path: Path) -> None:
-    pytest.importorskip("mace_scf.data.hdf5")
     frames = [water(family_id=str(i), provenance={"method": "orca"}) for i in range(3)]
     for i, frame in enumerate(frames):
         frame.new_array("atomic_multipoles", np.full((len(frame), 9), float(i)))
@@ -606,11 +606,11 @@ def orca_fermi_waters() -> list[Atoms]:
     return frames
 
 
+@requires_hdf5
 @pytest.mark.parametrize(("source", "output"), [(".h5", ".extxyz"), (".extxyz", ".h5")])
 def test_hdf5_fermi_zero_and_absence_survive_reordering(
     tmp_path: Path, source: str, output: str
 ) -> None:
-    pytest.importorskip("mace_scf.data.hdf5")
     shard = export_records(
         from_atoms(orca_fermi_waters(), label_namespace="orca"),
         tmp_path / f"in{source}",

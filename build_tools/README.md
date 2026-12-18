@@ -1,15 +1,36 @@
 # Build and benchmark tools
 
-Run these scripts from the repository root. For a uv development checkout,
-run `uv sync --locked`, then `uv run prek run --all-files`, `uv run mypy`
-and `uv run pytest`. Use `uv run --extra molecular pytest` to exercise RDKit
-and SOAP. The test suite requires 100% branch coverage.
+Run these checks from the repository root. For a quick test of the complete
+workflow, start with the [small acceptance runs](#small-acceptance-runs).
+To work on the package, install the locked development environment and run
+the checks below. The test suite requires 100% branch coverage.
+
+```bash
+uv sync --locked
+uv run prek run --all-files
+uv run mypy
+uv run pytest
+```
+
+<details>
+<summary>Test molecular descriptors and indexed HDF5 files</summary>
+
+Use `uv run --extra molecular pytest` to exercise RDKit and SOAP. To run the
+HDF5 round-trip tests, [configure your codec](../README.md#hdf5-exchange)
+in the test environment, then run `uv run --extra hdf5 pytest`. With
+`ENVTOK_HDF5_CODEC` unset, the suite runs the adapter checks and skips
+the tests that read and write real shards.
+
+</details>
 
 ## Conda environment
 
+<details>
+<summary>Set up an editable checkout with the OMat24 and molecular extras</summary>
+
 Conda supplies Python from conda-forge. Pip installs the checkout in editable
-mode. For development with both extras, run the following from the repository
-root so pip can find the `dev` group in `pyproject.toml`.
+mode. Run these commands from the repository root so pip can find the
+`dev` group in `pyproject.toml`.
 
 ```bash
 conda env create -f build_tools/environment_dev.yml
@@ -27,6 +48,8 @@ below 2.5 because ASE 3.29 raises deprecation warnings with newer NumPy.
 In an activated Conda environment omit `uv run` and its extra flags below.
 Building and qualifying distributions still requires uv.
 
+</details>
+
 ## Small acceptance runs
 
 ```bash
@@ -42,6 +65,9 @@ Use `--output` to redirect them. [Native OMat24 sample check](../examples/omat24
 
 ## Measure runtime and memory
 
+<details>
+<summary>Measure selection alone or include molecular feature calculation</summary>
+
 ```bash
 uv run python build_tools/benchmark_selection.py
 uv run python build_tools/benchmark_molecular.py selection --records 1000 4000
@@ -53,7 +79,16 @@ The first two commands isolate selection on synthetic pools. The third times
 the molecular pipeline through selection. Pass `--fresh` for cold feature
 timings. [Measured pool sizes and memory use](../docs/molecular.md#scale-measurements)
 
+</details>
+
 ## Compare model errors on held-out data
+
+The periodic check stops before fitting when the holdout contains elements
+absent from training. The bundled sample demonstrates this case. The
+molecular check fits a radial pair model on the same split at each budget.
+
+<details>
+<summary>Run the periodic input checks and compare molecular fits at 25% and 50%</summary>
 
 ```bash
 uv run python build_tools/benchmark_periodic_accuracy.py
@@ -62,12 +97,12 @@ uv run --extra molecular python build_tools/benchmark_molecular_accuracy.py \
   --fraction 0.5 --workdir runs/half-budget --output runs/half-budget/results.json
 ```
 
-The periodic screen checks parent overlap and vocabulary before fitting. The
-bundled development split has unseen elements, so inspect
-`runs/periodic-accuracy/results.json` for the preflight result. The molecular
-pair-model screen uses the same grouped split across budgets. Its default
-25% result goes to `runs/small-accuracy/results.json`. A separate MACE
-screen uses an existing MACE interpreter. [Bundled OMol screens](../examples/molecular/omol/README.md#small-from-scratch-mace-screen)
+Inspect `runs/periodic-accuracy/results.json` for parent overlap and element
+coverage. The default 25% molecular result goes to
+`runs/small-accuracy/results.json`. The [small MACE experiment](../examples/molecular/omol/README.md#small-from-scratch-mace-screen)
+requires a separate interpreter.
+
+</details>
 
 ## Native archive examples
 

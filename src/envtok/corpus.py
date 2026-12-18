@@ -119,7 +119,7 @@ class Corpus:
     def from_hdf5(
         cls, path: str | Path, *, policy: CorpusPolicy | None = None, **kwargs: Any
     ) -> Corpus:
-        """Read one MACE-SCF HDF5 file or a directory of shards."""
+        """Read one indexed HDF5 file or a directory of shards."""
         options, adapter_kwargs = _split_kwargs(kwargs)
         return cls(
             HDF5Adapter(path, options, **adapter_kwargs), policy or corpus_policy()

@@ -1,5 +1,6 @@
-"""Read MACE-SCF v1 structures and export selected configurations."""
+"""Read indexed HDF5 structures and export selected configurations."""
 
+import os
 from collections.abc import Iterable, Iterator, Sequence
 from importlib import import_module
 from pathlib import Path
@@ -24,18 +25,29 @@ from envtok.records import SourceRef, StructureRecord
 
 
 def _codec() -> ModuleType:
+    name = os.environ.get("ENVTOK_HDF5_CODEC", "").strip()
+    if not name or name.startswith("."):
+        raise ConfigError(
+            "Install py-envtok[hdf5] and set ENVTOK_HDF5_CODEC to the "
+            "fully qualified Python module name of your HDF5 codec"
+        )
     try:
-        return import_module("mace_scf.data.hdf5")
+        codec = import_module(name)
     except ImportError as exc:
         raise ConfigError(
-            "Install py-envtok[hdf5] and put a current mace-scf/src on PYTHONPATH"
+            f"Cannot import ENVTOK_HDF5_CODEC={name!r}. "
+            "Check that py-envtok[hdf5] and the codec are installed."
         ) from exc
+    for member in ("HDF5Structures", "write_hdf5"):
+        if not callable(getattr(codec, member, None)):
+            raise ConfigError(f"HDF5 codec {name!r} must provide {member}()")
+    return codec
 
 
 def _checked(frames: Iterable[Atoms]) -> Iterator[Atoms]:
     for frame in frames:
         if frame.constraints:
-            raise ConfigError("MACE-SCF HDF5 cannot represent ASE constraints")
+            raise ConfigError("HDF5 export does not support ASE constraints")
         yield frame
 
 
@@ -45,7 +57,7 @@ def write_hdf5(path: Path, frames: Iterable[Atoms]) -> None:
 
 
 def _restore_results(frame: Atoms) -> Atoms:
-    # The v1 codec stores ASE calculator results as columns. Keep the original
+    # The codec stores ASE calculator results as columns. Keep the original
     # columns and expose the standard calculator label sources to EnvTok.
     results = {k: frame.info[k] for k in ("energy", "stress") if k in frame.info}
     if "forces" in frame.arrays:

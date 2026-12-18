@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pytest
 from ase import Atoms
 
 from envtok.adapters import RecordOptions, make_record
@@ -18,6 +20,9 @@ if TYPE_CHECKING:
 FIXTURES = Path(__file__).parent / "fixtures"
 CORPUS = FIXTURES / "corpus.extxyz"
 GOLDEN = FIXTURES / "reference" / "tokens-723696d.json"
+requires_hdf5 = pytest.mark.skipif(
+    not os.getenv("ENVTOK_HDF5_CODEC"), reason="ENVTOK_HDF5_CODEC is unset"
+)
 
 
 def record_of(atoms: Atoms, key: str = "0", **options: Any) -> StructureRecord:

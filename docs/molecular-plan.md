@@ -1,8 +1,16 @@
 # Molecular qualification
 
-The November 2026 acceptance checks used the bundled 29-configuration OMol
-sample. The workflow protects charge and spin and fits representations only on
-training candidates. Its coverage and training checks use different pools.
+The [bundled OMol25 example](../examples/molecular/omol/README.md) checks
+selection and export on 29 configurations. The training experiments use
+neutral singlets from that sample. Even with **all seven training targets
+covered**, the radial pair models trained under a 25% budget had 30–54%
+higher force error on held-out configurations than the full-pool model.
+
+<details>
+<summary>Compare the November 2026 checks and the larger archive experiment</summary>
+
+The workflow protects charge and spin and fits representations only on
+training candidates. The comparisons below use different training pools.
 
 | Check | Scope and result |
 |---|---|
@@ -15,6 +23,8 @@ training candidates. Its coverage and training checks use different pools.
 [Build-tool commands](../build_tools/README.md) reproduce the checks. The
 pair-model runner accepts up to 128 source records and fixes the development
 split across budgets. MACE runs require a separate MACE interpreter.
+
+</details>
 
 Local worker processes, streamed preparation, memory-mapped descriptors,
 columnar manifests and memory estimates are implemented. Measurements at

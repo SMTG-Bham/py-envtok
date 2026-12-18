@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +15,11 @@ from ase import Atoms
 from ase.build import bulk
 from ase.calculators.emt import EMT
 from ase.calculators.singlepoint import SinglePointCalculator
-from helpers import CORPUS
+from helpers import CORPUS, requires_hdf5
 
 from envtok import __version__, export, report
 from envtok.adapters.asedb import ARRAYS_KEY, row_atoms
-from envtok.adapters.hdf5 import _restore_results, write_hdf5
+from envtok.adapters.hdf5 import write_hdf5
 from envtok.coarsen import CoverageBuilder, CoverageClasses
 from envtok.corpus import Corpus
 from envtok.errors import (
@@ -380,12 +381,12 @@ def assert_passes_through(exported: Atoms, source: Atoms) -> None:
 
 
 class TestExport:
+    @requires_hdf5
     @pytest.mark.parametrize("source", ["extxyz", "hdf5"])
     def test_selected_fermi_metadata_round_trip(
         self, tmp_path: Path, source: str
     ) -> None:
         """Export each selection to both formats and match frames by source ID."""
-        codec = pytest.importorskip("mace_scf.data.hdf5")
         path = tmp_path / f"periodic.{source}"
         options: dict[str, Any] = {"dataset": "fx", "revision": "1", "split": "train"}
         if source == "hdf5":
@@ -401,9 +402,11 @@ class TestExport:
         xyz = ase.io.read(selected.export(tmp_path / "selected.extxyz"), index=":")
         assert isinstance(xyz, list)
         h5 = selected.export(tmp_path / "selected.h5", format="hdf5")
+        with closing(Corpus.from_hdf5(h5, **options).adapter) as adapter:
+            h5_frames = [record.atoms for record in adapter.iter_records()]
         sources = {str(frame.info["sid"]): frame for frame in fermi_frames()}
         position = {sid: index for index, sid in enumerate(sources)}
-        for restored in (xyz, [_restore_results(f) for f in codec.read_hdf5(h5)]):
+        for restored in (xyz, h5_frames):
             order = [position[str(frame.info["sid"])] for frame in restored]
             assert len(order) == len(selected.record_ids)
             assert order != sorted(order)
@@ -412,8 +415,8 @@ class TestExport:
             for frame in restored:
                 assert_passes_through(frame, sources[str(frame.info["sid"])])
 
+    @requires_hdf5
     def test_hdf5_export(self, result: SelectionResult, tmp_path: Path) -> None:
-        pytest.importorskip("mace_scf.data.hdf5")
         path = result.export(tmp_path / "subset.hdf5", format="hdf5")
         corpus = Corpus.from_hdf5(path, dataset="test", revision="1", split="train")
         adapter = corpus.adapter

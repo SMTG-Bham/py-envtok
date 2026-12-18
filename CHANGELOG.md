@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 1.4.0 — 2026-12-18
+
+- Configure the HDF5 reader and writer for periodic and molecular datasets.
+  Before reading or exporting HDF5, set `ENVTOK_HDF5_CODEC` to the importable
+  Python module for your dataset. EnvTok checks the module's interface and
+  reports configuration errors before processing frames.
+  [HDF5 setup and label mapping](README.md#hdf5-exchange)
+- Compare the [periodic quick start](examples/quickstart/README.md) with
+  three random subsets at the same atom ceiling. The
+  [molecular guide](docs/molecular.md) walks through a 25% budget and shows
+  how to check missing targets and geometry coverage. Expand the detailed
+  sections for configuration, benchmarks and reproduction steps.
+
 ## 1.3.0 — 2026-12-15
 
 On the 1,024-structure OMat24 sample, eight-worker tokenisation took 12.57 s
@@ -44,11 +57,10 @@ The median repeat run on 512 OMol25 records fell from 1.546 s to 0.875 s.
 
 ## 1.2.0 — 2026-12-15
 
-- Read and write MACE-SCF `mace_scf.structures` v1 HDF5 with the new `hdf5`
-  extra and a current `mace-scf/src` on `PYTHONPATH`. Periodic runs use
-  `source.adapter: hdf5` or `Corpus.from_hdf5`, and molecular `iter_extxyz`
-  reads `.h5` shards. Indexed shards return selected configurations in
-  selection order without scanning earlier frames.
+- Read indexed structures with the `hdf5` extra and a compatible codec.
+  Use `source.adapter: hdf5` or `Corpus.from_hdf5` for periodic data and
+  `iter_extxyz` for molecular `.h5` files. The reader retrieves configurations
+  in selection order without scanning earlier frames.
 - Export periodic subsets with `output.format: hdf5` or `--format hdf5`.
   Molecular exports choose HDF5 from an `.h5` or `.hdf5` suffix or
   `--format hdf5`. ASE constraints cannot be stored and stop the export.
@@ -57,7 +69,7 @@ The median repeat run on 512 OMol25 records fell from 1.546 s to 0.875 s.
 - Selection passes Fermi targets, raw and midpoint columns, band edges and
   provenance through between HDF5 and extended XYZ unchanged. An explicit
   0 eV and an absent target stay distinct, and per-atom arrays stay with their
-  frame after reordering. [MACE-SCF HDF5 exchange](README.md#mace-scf-hdf5-exchange)
+  frame after reordering. [HDF5 exchange](README.md#hdf5-exchange)
 
 ## 1.1.1 — 2026-12-11
 
