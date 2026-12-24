@@ -78,8 +78,8 @@ from envtok.molecular.selection import (
 from envtok.records import SourceRef, Split
 from envtok.selection.incidence import check_budget
 
-IMPLEMENTATION_VERSION = "molecular_v1.9"
-_FEATURE_IMPLEMENTATION_VERSION = "molecular_v1.9"
+IMPLEMENTATION_VERSION = "molecular_v1.10"
+_FEATURE_IMPLEMENTATION_VERSION = "molecular_v1.10"
 """The implementation version that last changed the feature cache key."""
 _PRE_CONSTRAINT_VERSIONS = {f"molecular_v1.{minor}" for minor in range(7)}
 

@@ -284,6 +284,12 @@ enables RDKit perception for singlets with known integral charge and elements
 H, B, C, N, O, F, Si, P, S, Cl, Br or I. Perception uses the supplied total
 charge. Unsupported states, inferred radicals or failed perception use fallback.
 
+The order of the atoms in the file does not affect the tokens. When a molecule
+has several resonance structures, RDKit returns one of them, and EnvTok always
+asks for the same one. Equivalent atoms, such as the two oxygens of a nitro
+group, can still have different tokens. Supply a graph to choose the bonds
+yourself.
+
 </details>
 
 ## Geometry and safeguards

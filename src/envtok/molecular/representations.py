@@ -44,6 +44,7 @@ _BOND_TYPES = {
 _ATOM_FIELDS = ("formal_charges", "radicals", "stereochemistry", "aromatic", "rings")
 _INFERENCE_SPECIES = frozenset((1, 5, 6, 7, 8, 9, 14, 15, 16, 17, 35, 53))
 _MAX_ATOMIC_NUMBER = 118
+_CARBON = 6
 _STEREO_BOND_FIELDS = 4
 _TORSION_ATOMS = 4
 _MATRIX_DIMENSIONS = 2
@@ -294,6 +295,86 @@ def _xyz_coordinate(value: float) -> str:
     )
 
 
+def _xyz_block(record: MolecularRecord, order: Sequence[int]) -> str:
+    symbols, positions = record.atoms.get_chemical_symbols(), record.atoms.positions
+    return f"{len(order)}\n\n" + "\n".join(
+        " ".join((symbols[atom], *map(_xyz_coordinate, positions[atom])))
+        for atom in order
+    )
+
+
+def _bond_network(
+    record: MolecularRecord, chem: Any, determine: Any
+) -> tuple[list[int], dict[int, int]] | None:
+    """Return an atom order and symmetry classes that ignore the input order.
+
+    Both depend on which atoms are bonded, not on bond orders, so all orders and
+    conformers of a molecule agree. The order places atoms that the network cannot
+    tell apart by position. Atoms have the same class when neither the network nor
+    their stereochemistry tells them apart.
+    """
+    keys = (*record.atoms.positions.T[::-1], record.atoms.numbers)
+    start = np.lexsort(keys).tolist()
+    network = chem.MolFromXYZBlock(_xyz_block(record, start))
+    if network is None:
+        return None
+    determine.DetermineConnectivity(network)
+    network.UpdatePropertyCache(strict=False)
+    ranks = chem.CanonicalRankAtoms(network, breakTies=True, includeChirality=False)
+    order = [atom for _, atom in sorted(zip(ranks, start, strict=True))]
+    chem.AssignStereochemistryFrom3D(network)
+    classes = chem.CanonicalRankAtoms(network, breakTies=False)
+    return order, dict(zip(start, classes, strict=True))
+
+
+def _perceived_fields(
+    molecule: Any, order: Sequence[int], classes: Mapping[int, int]
+) -> dict[str, Any]:
+    """Express a perceived molecule in the original atom order.
+
+    RDKit draws one resonance structure, in which equivalent neighbours such as
+    the oxygens of a sulfone differ. Stereochemistry that rests only on such a
+    difference is not real and is left out.
+    """
+
+    def distinct(atom: Any, *others: Any) -> bool:
+        skipped = {other.GetIdx() for other in others}
+        found = [
+            classes[order[neighbor.GetIdx()]]
+            for neighbor in atom.GetNeighbors()
+            if neighbor.GetIdx() not in skipped
+        ]
+        return len(set(found)) == len(found)
+
+    bonds = []
+    for bond in molecule.GetBonds():
+        begin, end = bond.GetBeginAtom(), bond.GetEndAtom()
+        real = distinct(begin, end) and distinct(end, begin)
+        bonds.append(
+            [
+                order[begin.GetIdx()],
+                order[end.GetIdx()],
+                bond.GetBondTypeAsDouble(),
+                str(bond.GetStereo()) if real else "STEREONONE",
+            ]
+        )
+    by_index = dict(zip(order, molecule.GetAtoms(), strict=True))
+    atoms = [by_index[index] for index in range(len(order))]
+    return {
+        "bonds": bonds,
+        "formal_charges": [atom.GetFormalCharge() for atom in atoms],
+        "radicals": [atom.GetNumRadicalElectrons() for atom in atoms],
+        "stereochemistry": [
+            atom.GetProp("_CIPCode")
+            if atom.HasProp("_CIPCode") and distinct(atom)
+            else None
+            for atom in atoms
+        ],
+        "aromatic": [atom.GetIsAromatic() for atom in atoms],
+        "rings": [atom.IsInRing() for atom in atoms],
+    }
+
+
 def _inferred_graph(record: MolecularRecord) -> dict[str, Any] | None:
     """Perceive only the explicitly supported closed-shell main-group domain."""
     charge = record.total_charge
@@ -311,44 +392,32 @@ def _inferred_graph(record: MolecularRecord) -> dict[str, Any] | None:
         raise ConfigError(
             "graph perception requires the py-envtok[molecular] RDKit extra"
         ) from exc
-    xyz = f"{record.natoms}\n\n" + "\n".join(
-        " ".join((symbol, *map(_xyz_coordinate, position)))
-        for symbol, position in zip(
-            record.atoms.get_chemical_symbols(), record.atoms.positions, strict=True
+    network = _bond_network(record, chem, determine)
+    if network is None:
+        return None
+    canonical, classes = network
+
+    def perceive(order: Sequence[int]) -> dict[str, Any] | None:
+        molecule = chem.MolFromXYZBlock(_xyz_block(record, order))
+        determine.DetermineBonds(
+            molecule,
+            charge=int(charge),
+            allowChargedFragments=True,
+            embedChiral=True,
+            useAtomMap=False,
         )
-    )
-    molecule = chem.MolFromXYZBlock(xyz)
-    if molecule is None:
-        return None
-    determine.DetermineBonds(
-        molecule,
-        charge=int(charge),
-        allowChargedFragments=True,
-        embedChiral=True,
-        useAtomMap=False,
-    )
-    atoms = list(molecule.GetAtoms())
-    if any(atom.GetNumRadicalElectrons() for atom in atoms):
-        return None
-    return {
-        "bonds": [
-            [
-                bond.GetBeginAtomIdx(),
-                bond.GetEndAtomIdx(),
-                bond.GetBondTypeAsDouble(),
-                str(bond.GetStereo()),
-            ]
-            for bond in molecule.GetBonds()
-        ],
-        "formal_charges": [atom.GetFormalCharge() for atom in atoms],
-        "radicals": [atom.GetNumRadicalElectrons() for atom in atoms],
-        "stereochemistry": [
-            atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else None
-            for atom in atoms
-        ],
-        "aromatic": [atom.GetIsAromatic() for atom in atoms],
-        "rings": [atom.IsInRing() for atom in atoms],
-    }
+        if any(atom.GetNumRadicalElectrons() for atom in molecule.GetAtoms()):
+            return None
+        return _perceived_fields(molecule, order, classes)
+
+    # The atom order decides which resonance structure RDKit returns, and whether
+    # it finds one. It rarely fails when carbon is grouped, and the molecules that
+    # fail differ between carbon first and carbon last.
+    is_carbon = (record.atoms.numbers == _CARBON).tolist()
+    try:
+        return perceive(sorted(canonical, key=lambda atom: not is_carbon[atom]))
+    except ValueError:
+        return perceive(sorted(canonical, key=lambda atom: is_carbon[atom]))
 
 
 def _get_graph(  # noqa: PLR0911 - explicit graph-status outcomes

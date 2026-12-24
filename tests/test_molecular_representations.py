@@ -2,6 +2,7 @@
 
 import copy
 import json
+from collections import Counter
 from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
@@ -389,48 +390,181 @@ def test_perception_failures_and_unsupported_states(
     assert "perception_failed" in rep.featurize(_record(), settings).graph_status
 
 
-def test_perception_invalid_xyz_and_radicals(monkeypatch: pytest.MonkeyPatch) -> None:
+class _FakeAtom:
+    """The part of an RDKit atom that perception reads."""
+
+    def __init__(self, index: int, charge: int = 0, label: str | None = None) -> None:
+        self.index, self.charge, self.label = index, charge, label
+        self.radicals = 0
+        self.neighbors: list[_FakeAtom] = []
+
+    def GetIdx(self) -> int:  # noqa: N802 - RDKit name
+        return self.index
+
+    def GetNeighbors(self) -> list["_FakeAtom"]:  # noqa: N802 - RDKit name
+        return self.neighbors
+
+    def GetFormalCharge(self) -> int:  # noqa: N802 - RDKit name
+        return self.charge
+
+    def GetNumRadicalElectrons(self) -> int:  # noqa: N802 - RDKit name
+        return self.radicals
+
+    def HasProp(self, name: str) -> bool:  # noqa: N802 - RDKit name
+        return name == "_CIPCode" and self.label is not None
+
+    def GetProp(self, _: str) -> str | None:  # noqa: N802 - RDKit name
+        return self.label
+
+    def GetIsAromatic(self) -> bool:  # noqa: N802 - RDKit name
+        return False
+
+    def IsInRing(self) -> bool:  # noqa: N802 - RDKit name
+        return False
+
+
+def _fake_bond(begin: _FakeAtom, end: _FakeAtom, stereo: str) -> MagicMock:
+    begin.neighbors.append(end)
+    end.neighbors.append(begin)
+    bond = MagicMock()
+    bond.GetBeginAtom.return_value = begin
+    bond.GetEndAtom.return_value = end
+    bond.GetBondTypeAsDouble.return_value = 1.0
+    bond.GetStereo.return_value = stereo
+    return bond
+
+
+def test_perception_maps_ordered_atoms_back(monkeypatch: pytest.MonkeyPatch) -> None:
     chem = MagicMock()
     determine = MagicMock()
     monkeypatch.setattr(
         "envtok.molecular.representations.importlib.import_module",
         lambda name: determine if name.endswith("rdDetermineBonds") else chem,
     )
+    record = _record(Atoms("COOF", positions=[[x, 0, 0] for x in range(4)]))
     chem.MolFromXYZBlock.return_value = None
-    assert rep._inferred_graph(_record()) is None
-    atom = MagicMock()
-    atom.GetNumRadicalElectrons.return_value = 1
-    chem.MolFromXYZBlock.return_value = MagicMock()
-    chem.MolFromXYZBlock.return_value.GetAtoms.return_value = [atom]
-    assert rep._inferred_graph(_record()) is None
-    determine.DetermineBonds.assert_called_once()
-    atom.GetNumRadicalElectrons.return_value = 0
-    atom.GetFormalCharge.return_value = 0
-    atom.HasProp.return_value = True
-    atom.GetProp.return_value = "R"
-    atom.GetIsAromatic.return_value = False
-    atom.IsInRing.return_value = False
-    other = MagicMock()
-    other.GetNumRadicalElectrons.return_value = 0
-    other.GetFormalCharge.return_value = 0
-    other.HasProp.return_value = False
-    other.GetIsAromatic.return_value = False
-    other.IsInRing.return_value = False
-    bond = MagicMock()
-    bond.GetBeginAtomIdx.return_value = 0
-    bond.GetEndAtomIdx.return_value = 1
-    bond.GetBondTypeAsDouble.return_value = 1.0
-    bond.GetStereo.return_value = "STEREONONE"
-    chem.MolFromXYZBlock.return_value.GetAtoms.return_value = [atom, other]
-    chem.MolFromXYZBlock.return_value.GetBonds.return_value = [bond]
-    assert rep._inferred_graph(_record()) == {
-        "bonds": [[0, 1, 1.0, "STEREONONE"]],
-        "formal_charges": [0, 0],
-        "radicals": [0, 0],
-        "stereochemistry": ["R", None],
-        "aromatic": [False, False],
-        "rings": [False, False],
+    assert rep._inferred_graph(record) is None
+
+    def symbols() -> list[str]:
+        block = chem.MolFromXYZBlock.call_args.args[0]
+        return [line.split()[0] + line.split()[1][0] for line in block.split("\n")[2:]]
+
+    # RDKit fails with carbon first and gets the second oxygen first instead.
+    ranks, classes = [3, 1, 0, 2], [2, 0, 0, 1]
+    chem.CanonicalRankAtoms.side_effect = [ranks, classes]
+    determine.DetermineBonds.side_effect = [ValueError("no valid bond ordering"), None]
+    atoms = [_FakeAtom(0, -1), _FakeAtom(1), _FakeAtom(2), _FakeAtom(3, 1, "R")]
+    molecule_ = chem.MolFromXYZBlock.return_value = MagicMock()
+    molecule_.GetAtoms.return_value = atoms
+    molecule_.GetBonds.return_value = [
+        _fake_bond(atoms[3], atoms[0], "STEREOE"),
+        _fake_bond(atoms[3], atoms[1], "STEREONONE"),
+        _fake_bond(atoms[3], atoms[2], "STEREOZ"),
+    ]
+    expected: dict[str, Any] = {
+        "bonds": [
+            [0, 2, 1.0, "STEREOE"],
+            [0, 1, 1.0, "STEREONONE"],
+            [0, 3, 1.0, "STEREONONE"],
+        ],
+        "formal_charges": [1, 0, -1, 0],
+        "radicals": [0, 0, 0, 0],
+        "stereochemistry": [None, None, None, None],
+        "aromatic": [False] * 4,
+        "rings": [False] * 4,
     }
+    assert rep._inferred_graph(record) == expected
+    assert symbols() == ["O2", "O1", "F3", "C0"]
+
+    # Neighbours of different classes make both labels real.
+    chem.CanonicalRankAtoms.side_effect = [ranks, [3, 0, 1, 2]]
+    determine.DetermineBonds.side_effect = None
+    expected["stereochemistry"] = ["R", None, None, None]
+    expected["bonds"][2][3] = "STEREOZ"
+    relabelled = [atoms[3], *atoms[:3]]
+    for index, atom in enumerate(relabelled):
+        atom.index = index
+    molecule_.GetAtoms.return_value = relabelled
+    assert rep._inferred_graph(record) == expected
+    assert symbols() == ["C0", "O2", "O1", "F3"]
+
+    atoms[0].radicals = 1
+    chem.CanonicalRankAtoms.side_effect = [ranks, classes]
+    assert rep._inferred_graph(record) is None
+
+
+def _embedded(smiles: str) -> MolecularRecord:
+    """Return a 3D geometry of a molecule."""
+    chem = pytest.importorskip("rdkit.Chem")
+    embed = pytest.importorskip("rdkit.Chem.AllChem")
+    built = chem.AddHs(chem.MolFromSmiles(smiles))
+    assert embed.EmbedMolecule(built, randomSeed=1) == 0
+    atoms = Atoms(
+        [atom.GetSymbol() for atom in built.GetAtoms()],
+        built.GetConformer().GetPositions(),
+    )
+    return replace(_record(atoms), total_charge=chem.GetFormalCharge(built))
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "O=C=S",
+        "C[N+](=O)[O-]",
+        "CN=[N+]=[N-]",
+        "CC(=O)[O-]",
+        "[O-][N+](=O)c1ccccc1",
+        "[O-][N+](=O)c1cccc([N+](=O)[O-])c1",
+        "Cc1c([N+](=O)[O-])cc([N+](=O)[O-])cc1[N+](=O)[O-]",
+        "NC(=[NH2+])NCC[C@H](N)C(=O)[O-]",
+        "COP(C)(=O)[O-]",  # equivalent oxygens made phosphorus look chiral
+        "N#[N+]c1ccccc1[N+]#N",  # needs the second atom order
+    ],
+)
+def test_real_perception_ignores_atom_order(smiles: str) -> None:
+    record = _embedded(smiles)
+    settings = replace(
+        _radial(allow_validated_perception=True), species=(1, 6, 7, 8, 15, 16)
+    )
+    original = rep.featurize(record, settings)
+    assert original.graph_status == "inferred_rdkit"
+    rng = np.random.default_rng(0)
+    for _ in range(12):
+        order = rng.permutation(record.natoms).tolist()
+        permuted = _permute(record, order)
+        features = rep.featurize(permuted, settings)
+        assert features.graph_status == "inferred_rdkit"
+        assert features.token_hierarchy == tuple(
+            original.token_hierarchy[atom] for atom in order
+        )
+        # Equivalent atoms may swap tokens when the molecule also moves.
+        atoms = permuted.atoms.copy()
+        atoms.rotate(float(rng.uniform(0, 360)), rng.normal(size=3))
+        moved = replace(permuted, record=replace(permuted.record, atoms=atoms))
+        assert Counter(rep.featurize(moved, settings).token_hierarchy) == Counter(
+            original.token_hierarchy
+        )
+
+
+@pytest.mark.parametrize(
+    ("smiles", "centres", "bonds"),
+    [
+        ("C[C@H](N)C(=O)O", ["S"], set()),
+        ("C[C@@H](N)C(=O)O", ["R"], set()),
+        ("C[S@](=O)CC", ["R"], set()),
+        ("C[C@H](C(=O)[O-])[N+](=O)[O-]", ["R"], set()),
+        ("F/C=C/Cl", [], {"STEREOE"}),
+        ("F/C=C\\Cl", [], {"STEREOZ"}),
+        ("COP(C)(=O)[O-]", [], set()),
+    ],
+)
+def test_real_perception_keeps_only_real_stereochemistry(
+    smiles: str, centres: list[str], bonds: set[str]
+) -> None:
+    graph = rep._inferred_graph(_embedded(smiles))
+    assert graph is not None
+    assert [label for label in graph["stereochemistry"] if label] == centres
+    assert {bond[3] for bond in graph["bonds"]} - {"STEREONONE"} == bonds
 
 
 @pytest.mark.parametrize(

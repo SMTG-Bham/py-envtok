@@ -6,7 +6,15 @@
   an interatomic distance lay about 1e-10 bin widths below a bin edge.
   Coarser distance bins of fallback tokens now merge the finest bins instead of
   rounding the distance again. Only distances that close to an edge can change
-  token. `molecular_v1.9` rebuilds cached features. Saved runs remain readable.
+  token.
+- Fixed RDKit bond perception (`allow_validated_perception: true`) giving a
+  molecule different tokens when its atoms were listed in another order. This
+  affected molecules with several resonance structures, such as nitro groups,
+  carboxylates and azides. Some nitroaromatics also fell back to distance
+  tokens in some orders. EnvTok now orders atoms by their bonds before calling
+  RDKit, and leaves out R/S and E/Z labels that rest only on the resonance
+  structure drawn. Tokens from supplied graphs do not change.
+- `molecular_v1.10` rebuilds cached features. Saved runs remain readable.
 - `SiteToken.from_key` rejects moments and bins that are negative, signed,
   zero-padded or contain spaces, as it already did for charges. It also rejects
   empty neighbour symbols. Every key that EnvTok writes still parses.
