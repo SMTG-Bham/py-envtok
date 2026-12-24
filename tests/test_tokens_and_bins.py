@@ -93,6 +93,24 @@ class TestTokenEncoding:
         with pytest.raises(UnsupportedInputError):
             SiteToken.from_key(key)
 
+    @pytest.mark.parametrize(
+        ("key", "match"),
+        [
+            ("Fe_x_O_T:4_3_1_2", "non-integer field 'x'"),
+            ("Fe_0_O_T:4_3_1.0_2", "non-integer field '1.0'"),
+            ("Fe_00_O_T:4_3_1_2", "field '00' non-canonically"),
+            ("Fe_+1_O_T:4_3_1_2", "field '\\+1' non-canonically"),
+            ("Fe_-1_O_T:4_3_1_2", "field '-1' non-canonically"),
+            ("Fe_0_O_T:4_03_1_2", "field '03' non-canonically"),
+            ("Fe_0_O_T:4_3_ 1_2", "field ' 1' non-canonically"),
+            ("Fe_0_O_T:4_3_1_0999", "field '0999' non-canonically"),
+            ("Fe_0_-O_T:4_3_1_2", "empty neighbour"),
+        ],
+    )
+    def test_non_canonical_fields_are_rejected(self, key: str, match: str) -> None:
+        with pytest.raises(UnsupportedInputError, match=match):
+            SiteToken.from_key(key)
+
     def test_neighbour_composition_helpers(self) -> None:
         assert composition(["O", "Cl", "O"]) == (("Cl", 1), ("O", 2))
         assert composition(None) is None

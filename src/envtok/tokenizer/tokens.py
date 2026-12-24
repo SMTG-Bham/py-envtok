@@ -117,14 +117,11 @@ class SiteToken:
             raise UnsupportedInputError(
                 f"token {key!r} has an empty element or geometry"
             )
-        try:
-            moment = None if spin == MOMENT_DISABLED else int(spin)
-            bins = [_parse_bin(text) for text in parts[-3:]]
-        except ValueError:
-            raise UnsupportedInputError(
-                f"token {key!r} has non-integer fields"
-            ) from None
+        moment = None if spin == MOMENT_DISABLED else _parse_count(key, spin)
+        bins = [_parse_bin(key, text) for text in parts[-3:]]
         neighbours = parse_neighbours(nb)
+        if neighbours and not all(symbol for symbol, _ in neighbours):
+            raise UnsupportedInputError(f"token {key!r} has an empty neighbour")
         if neighbour_string(neighbours) != nb:
             raise UnsupportedInputError(
                 f"token {key!r} lists its neighbours out of canonical (sorted) order"
@@ -164,8 +161,23 @@ def _bin_text(value: int | None) -> str:
     return str(UNDEFINED_SENTINEL if value is None else value)
 
 
-def _parse_bin(text: str) -> int | None:
-    value = int(text)
+def _parse_count(key: str, text: str) -> int:
+    """Parse a moment or bin field, which has no sign, padding or spaces."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise UnsupportedInputError(
+            f"token {key!r} has a non-integer field {text!r}"
+        ) from None
+    if value < 0 or str(value) != text:
+        raise UnsupportedInputError(
+            f"token {key!r} writes its field {text!r} non-canonically"
+        )
+    return value
+
+
+def _parse_bin(key: str, text: str) -> int | None:
+    value = _parse_count(key, text)
     return None if value == UNDEFINED_SENTINEL else value
 
 

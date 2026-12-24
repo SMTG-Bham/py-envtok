@@ -7,6 +7,9 @@
   Coarser distance bins of fallback tokens now merge the finest bins instead of
   rounding the distance again. Only distances that close to an edge can change
   token. `molecular_v1.9` rebuilds cached features. Saved runs remain readable.
+- `SiteToken.from_key` rejects moments and bins that are negative, signed,
+  zero-padded or contain spaces, as it already did for charges. It also rejects
+  empty neighbour symbols. Every key that EnvTok writes still parses.
 
 ## 1.4.0 — 2026-12-18
 
