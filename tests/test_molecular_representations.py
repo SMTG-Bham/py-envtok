@@ -14,6 +14,7 @@ from ase.build import molecule
 from envtok.errors import ConfigError
 from envtok.molecular import representations as rep
 from envtok.molecular.records import MolecularRecord
+from envtok.molecular.selection import build_hierarchy
 from envtok.records import SourceRef, Split, StructureRecord
 
 
@@ -152,6 +153,27 @@ def test_graph_and_fallback_cannot_cover_each_other() -> None:
     assert not set(first.token_hierarchy[0]) & set(fallback.token_hierarchy[0])
     signature = json.loads(fallback.signatures[fallback.token_hierarchy[0][0]])
     assert signature["unavailable"] == "validated_connectivity"
+
+
+@pytest.mark.parametrize("width", [0.1, 0.25, 0.3])
+def test_fallback_bins_are_nested_at_every_edge(width: float) -> None:
+    settings = _radial(graph_radius=3, distance_bin_angstrom=width)
+
+    def tokens(quotient: float) -> tuple[tuple[str, ...], ...]:
+        atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, quotient * width]])
+        return rep.featurize(_record(atoms), settings).token_hierarchy
+
+    # Distances from the middle of a bin to its upper edge, in bin widths.
+    gaps = [0.5, 1e-9, 3e-10, 1.5e-10, 9e-11, 6e-11, 4e-11, 1e-11, 0]
+    hierarchies = {
+        f"{edge}-{gap}": tokens(edge - gap) for edge in range(1, 13) for gap in gaps
+    }
+    # Raises "conflicting lineage" if two coarse tokens share a fine token.
+    build_hierarchy(hierarchies, 1)
+    # Numerical noise must not move an atom at an edge into the bin below.
+    for edge in range(1, 13):
+        assert tokens(edge - 1e-13) == tokens(edge) == tokens(edge + 1e-13)
+        assert tokens(edge - 0.5) != tokens(edge)
 
 
 @pytest.mark.parametrize(

@@ -548,7 +548,9 @@ def _fallback_hierarchies(
     """Distance-binned fallback tokens for every atom of one record.
 
     Distances form one matrix whose rows equal per-atom ``np.linalg.norm``
-    calls; cutoff and bin rounding match the scalar rules exactly.
+    calls; cutoff and bin rounding match the scalar rules exactly. Coarser bins
+    merge finest bins, because rounding a distance again at a doubled width can
+    put it on the other side of an edge and break the lineage.
     """
     positions = record.atoms.positions
     numbers = np.asarray(record.atoms.numbers, dtype=np.int64)
@@ -559,6 +561,7 @@ def _fallback_hierarchies(
         mask[atom] = False
         distances = matrix[atom][mask]
         elements = numbers[mask]
+        finest = _bins(distances, settings.distance_bin_angstrom)
         base = {
             "version": 1,
             "state": record.state_key,
@@ -567,12 +570,10 @@ def _fallback_hierarchies(
         }
         tokens = []
         for level in range(settings.graph_radius, -1, -1):
-            width = settings.distance_bin_angstrom * 2 ** (
-                settings.graph_radius - level
-            )
+            merged = 2 ** (settings.graph_radius - level)
             context: list[list[int]] = []
             if level:
-                bins = _bins(distances, width)
+                bins = finest // merged
                 order = np.lexsort((bins, elements))
                 context = np.column_stack((elements[order], bins[order])).tolist()
             tokens.append(
@@ -581,7 +582,7 @@ def _fallback_hierarchies(
                         **base,
                         "level": level,
                         "cutoff": settings.r_cut_angstrom,
-                        "bin_width": width,
+                        "bin_width": settings.distance_bin_angstrom * merged,
                         "neighbors": context,
                     },
                     "fallback",

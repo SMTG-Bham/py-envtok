@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed molecular runs that stopped with `conflicting lineage for token` when
+  an interatomic distance lay about 1e-10 bin widths below a bin edge.
+  Coarser distance bins of fallback tokens now merge the finest bins instead of
+  rounding the distance again. Only distances that close to an edge can change
+  token. `molecular_v1.9` rebuilds cached features. Saved runs remain readable.
+
 ## 1.4.0 — 2026-12-18
 
 - Configure the HDF5 reader and writer for periodic and molecular datasets.

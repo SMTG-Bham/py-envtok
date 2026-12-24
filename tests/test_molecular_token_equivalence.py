@@ -53,7 +53,9 @@ def edge_positions(rng: np.random.Generator, cutoff: float, width: float) -> Any
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_fallback_tokens_match_reference(seed: int) -> None:
+def test_fallback_tokens_match_reference(
+    seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rng = np.random.default_rng(seed)
     cutoff = float(rng.choice([1.5, 2.0, 5.0]))
     width = float(rng.choice([0.1, 0.25, 0.3]))
@@ -63,6 +65,13 @@ def test_fallback_tokens_match_reference(seed: int) -> None:
     else:
         positions = rng.normal(scale=cutoff / 2, size=(int(rng.integers(1, 25)), 3))
     numbers = rng.choice([1, 6, 7, 8], size=len(positions))
+    scalar_bin = reference._bin
+
+    def nested_bin(distance: float, coarse: float) -> int:
+        """Merge finest bins; the frozen rule rounded again at every width."""
+        return scalar_bin(distance, width) // round(coarse / width)
+
+    monkeypatch.setattr(reference, "_bin", nested_bin)
     assert_same_features(
         record(Atoms(numbers=numbers, positions=positions)),
         species=(1, 6, 7, 8),
