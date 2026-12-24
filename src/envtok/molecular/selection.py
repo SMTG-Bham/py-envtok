@@ -70,16 +70,13 @@ def build_hierarchy(
     if rare_policy not in {"protect", "optional"}:
         raise ConfigError("rare_policy must be protect or optional")
     lineage, witnesses, families = _witnesses(lineages, family_ids)
-    mapping: dict[str, str] = {}
-    rare: set[str] = set()
-    for fine, path in sorted(lineage.items()):
-        chosen = next(
+    mapping = {
+        fine: next(
             (token for token in path if witnesses[token] >= min_source_support),
             path[-1],
         )
-        mapping[fine] = chosen
-        if witnesses[chosen] < min_source_support:
-            rare.add(chosen)
+        for fine, path in sorted(lineage.items())
+    }
     classes = set(mapping.values())
     targets = {
         record_id: frozenset(mapping[atom[0]] for atom in atoms)
@@ -91,14 +88,17 @@ def build_hierarchy(
         for token in tokens:
             assigned[token].add(record_id)
             assigned_groups[token].add((family_ids or {}).get(record_id) or record_id)
-    rare.update(token for token in classes if len(assigned[token]) < min_source_support)
+    # Includes every class with too few witnesses, as assigned records are witnesses.
+    rare = frozenset(
+        token for token in classes if len(assigned[token]) < min_source_support
+    )
     return HierarchyResult(
         targets=targets,
         mapping=mapping,
         support={token: len(assigned[token]) for token in sorted(classes)},
         group_support={token: len(assigned_groups[token]) for token in sorted(classes)},
-        rare_targets=frozenset(rare),
-        optional_targets=frozenset(rare if rare_policy == "optional" else ()),
+        rare_targets=rare,
+        optional_targets=rare if rare_policy == "optional" else frozenset(),
         lineage=lineage,
         source_support={token: witnesses[token] for token in sorted(classes)},
         source_group_support={

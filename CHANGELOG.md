@@ -10,6 +10,9 @@
 - `SiteToken.from_key` rejects moments and bins that are negative, signed,
   zero-padded or contain spaces, as it already did for charges. It also rejects
   empty neighbour symbols. Every key that EnvTok writes still parses.
+- Periodic pruning visits each record once instead of repeating a pass that
+  could never remove anything, and molecular hierarchy fitting tests rare
+  classes once. Selections do not change.
 
 ## 1.4.0 — 2026-12-18
 

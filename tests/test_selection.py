@@ -220,6 +220,34 @@ class TestSteps:
         extra = Incidence.from_edges(np.array([1]), np.array([0]), 3, 1)
         assert prune([0, 1, 2], [inc, extra], natoms, rank) == ([0, 1, 2], [])
 
+    @pytest.mark.parametrize("seed", range(20))
+    def test_one_pruning_pass_leaves_nothing_redundant(self, seed: int) -> None:
+        rng = np.random.default_rng(seed)
+        incidences = [
+            Incidence.from_edges(
+                rng.integers(0, 30, 120), rng.integers(0, items, 120), 30, items
+            )
+            for items in (25, 8)
+        ]
+        natoms = rng.integers(1, 6, 30)
+        rank = rng.permutation(30)
+        protected = frozenset(rng.choice(30, 3, replace=False).tolist())
+        selected = rng.permutation(30).tolist()
+        kept, dropped = prune(selected, incidences, natoms, rank, protected)
+        assert dropped
+        assert sorted(kept + dropped) == list(range(30))
+        suppliers = [
+            np.bincount(
+                np.concatenate([inc.row(r) for r in kept]), minlength=inc.n_items
+            )
+            for inc in incidences
+        ]
+        for record in set(kept) - protected:
+            assert any(
+                np.any(count[inc.row(record)] == 1)
+                for inc, count in zip(incidences, suppliers, strict=True)
+            )
+
     def test_repair_prefers_gain_then_atoms_then_rank(self) -> None:
         inc = Incidence.from_edges(
             np.array([0, 1, 1, 2, 2, 3]), np.array([0, 1, 2, 1, 2, 3]), 4, 5

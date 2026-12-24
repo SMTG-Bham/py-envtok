@@ -35,12 +35,13 @@ def prune(
 ) -> tuple[list[int], list[int]]:
     """Remove selected records whose every requirement stays covered without them.
 
-    Records are visited largest first (atoms descending, then rank ascending),
-    as in the reference, until a sweep removes nothing. A sole supplier of any
-    requirement can never be removed.
+    Records are visited once, largest first (atoms descending, then rank
+    ascending). The reference repeats this until a pass removes nothing. A second
+    pass never does, because removals only lower the supplier counts. A sole
+    supplier of any requirement can never be removed.
 
     Args:
-        selected: Selected records in pick order.
+        selected: Distinct selected records in pick order.
         requirements: Incidences whose items must all stay covered.
         natoms: Atom count per record.
         rank: Stable tie-break rank per record.
@@ -63,20 +64,16 @@ def prune(
     ]
     order = sorted(chosen, key=lambda r: (-int(natoms[r]), int(rank[r])))
     dropped: list[int] = []
-    changed = True
-    while changed:
-        changed = False
-        for record in order:
-            if not keep[record] or record in protected:
-                continue
-            rows = [inc.row(record) for inc in requirements]
-            # Droppable when another selected record also covers every item.
-            if all(np.all(c[items] > 1) for c, items in zip(counts, rows, strict=True)):
-                keep[record] = False
-                dropped.append(record)
-                changed = True
-                for c, items in zip(counts, rows, strict=True):
-                    c[items] -= 1
+    for record in order:
+        if record in protected:
+            continue
+        rows = [inc.row(record) for inc in requirements]
+        # Droppable when another selected record also covers every item.
+        if all(np.all(c[items] > 1) for c, items in zip(counts, rows, strict=True)):
+            keep[record] = False
+            dropped.append(record)
+            for c, items in zip(counts, rows, strict=True):
+                c[items] -= 1
     return [r for r in chosen if keep[r]], dropped
 
 
