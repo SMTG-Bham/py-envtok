@@ -25,6 +25,7 @@ from envtok.selection import SelectionResult, Selector
 from envtok.store.cache import TokenCache
 from envtok.tokenization import Tokenizer
 from envtok.tokenizer import SiteToken
+from envtok.tuning import SupportTuning, pick_by_loss, tune_support
 
 __version__ = version("py-envtok")
 
@@ -36,9 +37,12 @@ __all__ = [
     "SelectionResult",
     "Selector",
     "SiteToken",
+    "SupportTuning",
     "TokenCache",
     "Tokenizer",
     "__version__",
     "get_profile",
+    "pick_by_loss",
+    "tune_support",
     "with_net_charge",
 ]
