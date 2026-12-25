@@ -399,6 +399,16 @@ class CoverageClasses:
         return len(self.class_signature)
 
     @property
+    def next_threshold(self) -> int | None:
+        """Smallest larger threshold that gives other classes, if there is one.
+
+        Raising T changes nothing until it passes the smallest support of a
+        class formed on the ladder.
+        """
+        support = self.class_support[self.class_rung != TERMINAL_RUNG]
+        return int(support.min()) + 1 if support.size else None
+
+    @property
     def token_cache(self) -> TokenCache:
         """The token cache, required for auditing and export.
 
@@ -546,6 +556,21 @@ class CoverageClasses:
         return out
 
 
+@dataclass(frozen=True, slots=True)
+class Vocabulary:
+    """What a fit needs to know about the pool tokens at every threshold.
+
+    Attributes:
+        fields: Signature fields of every pool token.
+        presence_signatures: Target signatures of every presence family.
+        token_presence: Index into the family's targets of every pool token.
+    """
+
+    fields: list[dict[str, str]]
+    presence_signatures: dict[str, list[str]]
+    token_presence: dict[str, npt.NDArray[np.int64]]
+
+
 class CoverageBuilder:
     """Fit coverage classes with the profile's ladder and threshold T.
 
@@ -610,6 +635,50 @@ class CoverageBuilder:
         )
         return clone
 
+    def load_pool(
+        self,
+        cache: TokenCache,
+        split: Split | str = Split.TRAIN,
+        *,
+        where: Mapping[str, JSONScalar] | None = None,
+    ) -> Pool:
+        """Load the eligible pool of ``split``.
+
+        Args:
+            cache: Indexed token cache.
+            split: Fit split.
+            where: Optional metadata equality filter (a protected stratum).
+
+        Returns:
+            The pool.
+
+        Raises:
+            ConfigError: If the pool is empty.
+        """
+        split = Split.parse(split)
+        pool = load_pool(cache, split, self.invalid_record_policy, where)
+        if len(pool.record_ids) == 0:
+            raise ConfigError(
+                f"no eligible {split.value!r} records"
+                + (f" matching {dict(where)}" if where else "")
+            )
+        return pool
+
+    def vocabulary(self, pool: Pool) -> Vocabulary:
+        """Describe the pool tokens, for reuse by fits at several thresholds."""
+        fields = [signature_fields(SiteToken.from_key(key)) for key in pool.token_keys]
+        presence_signatures: dict[str, list[str]] = {}
+        token_presence: dict[str, npt.NDArray[np.int64]] = {}
+        for family in self.profile.presence_families:
+            texts = [signature(f, family.fields) for f in fields]
+            targets = sorted(set(texts))
+            index = {text: i for i, text in enumerate(targets)}
+            presence_signatures[family.name] = targets
+            token_presence[family.name] = np.array(
+                [index[t] for t in texts], dtype=np.int64
+            )
+        return Vocabulary(fields, presence_signatures, token_presence)
+
     def fit(
         self,
         cache: TokenCache,
@@ -630,13 +699,7 @@ class CoverageBuilder:
         Raises:
             ConfigError: If the eligible pool is empty.
         """
-        split = Split.parse(split)
-        pool = load_pool(cache, split, self.invalid_record_policy, where)
-        if len(pool.record_ids) == 0:
-            raise ConfigError(
-                f"no eligible {split.value!r} records"
-                + (f" matching {dict(where)}" if where else "")
-            )
+        pool = self.load_pool(cache, split, where=where)
         return self.fit_pool(pool, cache=cache, split=split, where=where)
 
     def fit_pool(
@@ -646,6 +709,7 @@ class CoverageBuilder:
         cache: TokenCache | None = None,
         split: Split | str = Split.TRAIN,
         where: Mapping[str, JSONScalar] | None = None,
+        vocabulary: Vocabulary | None = None,
     ) -> CoverageClasses:
         """Fit the classes on an explicit eligible pool.
 
@@ -655,12 +719,16 @@ class CoverageBuilder:
                 which can be selected from but not audited or exported).
             split: Fit split recorded with the classes.
             where: Metadata filter recorded with the classes.
+            vocabulary: Output of :meth:`vocabulary` for this pool (computed
+                when omitted).
 
         Returns:
             The fitted classes.
         """
         split = Split.parse(split)
-        fields = [signature_fields(SiteToken.from_key(key)) for key in pool.token_keys]
+        if vocabulary is None:
+            vocabulary = self.vocabulary(pool)
+        fields = vocabulary.fields
         backend = self.backend
         if backend == "auto":
             backend = (
@@ -696,16 +764,6 @@ class CoverageBuilder:
         )
         class_support = np.zeros(len(keys), dtype=np.int64)
         class_support[token_class] = assignment.support
-        presence_signatures: dict[str, list[str]] = {}
-        token_presence: dict[str, npt.NDArray[np.int64]] = {}
-        for family in self.profile.presence_families:
-            texts = [signature(f, family.fields) for f in fields]
-            targets = sorted(set(texts))
-            index = {text: i for i, text in enumerate(targets)}
-            presence_signatures[family.name] = targets
-            token_presence[family.name] = np.array(
-                [index[t] for t in texts], dtype=np.int64
-            )
         return CoverageClasses(
             cache=cache,
             profile=self.profile,
@@ -720,8 +778,8 @@ class CoverageBuilder:
             class_rung=np.array([k[0] for k in keys], dtype=np.int64),
             class_signature=[k[1] for k in keys],
             class_support=class_support,
-            presence_signatures=presence_signatures,
-            token_presence=token_presence,
+            presence_signatures=vocabulary.presence_signatures,
+            token_presence=vocabulary.token_presence,
             backend=backend,
         )
 

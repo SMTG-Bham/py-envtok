@@ -210,6 +210,46 @@ class TestSupportRules:
         assert expected[0][0] == 11  # rung index of R0A in the reference ladder
 
 
+class TestThresholdChanges:
+    @pytest.mark.parametrize("seed", range(6))
+    def test_next_threshold_is_the_first_that_changes_the_classes(
+        self, seed: int
+    ) -> None:
+        pool = random_pool(seed, n_records=15)
+        builder = CoverageBuilder(min_structure_support=2)
+        vocabulary = builder.vocabulary(pool)
+
+        def classes_at(threshold: int) -> tuple[list[tuple[int, str]], int | None]:
+            classes = builder.with_threshold(threshold).fit_pool(
+                pool, vocabulary=vocabulary
+            )
+            ids = classes.token_class.tolist()
+            rungs = classes.class_rung.tolist()
+            return (
+                [(rungs[i], classes.class_signature[i]) for i in ids],
+                classes.next_threshold,
+            )
+
+        fits = {t: classes_at(t) for t in range(2, len(pool.record_ids) + 3)}
+        for threshold, (classes, following) in fits.items():
+            changed = [t for t in fits if t > threshold and fits[t][0] != classes]
+            assert following == min(changed, default=None)
+
+    def test_only_terminal_classes_never_change(self) -> None:
+        assert fit([[A], [OTHER]]).next_threshold is None
+
+    def test_a_reused_vocabulary_gives_the_same_fit(self) -> None:
+        pool = random_pool(3)
+        builder = CoverageBuilder(min_structure_support=3)
+        plain = builder.fit_pool(pool)
+        reused = builder.fit_pool(pool, vocabulary=builder.vocabulary(pool))
+        assert reused.class_signature == plain.class_signature
+        assert reused.presence_signatures == plain.presence_signatures
+        assert reused.fingerprint == plain.fingerprint
+        for family, index in plain.token_presence.items():
+            np.testing.assert_array_equal(reused.token_presence[family], index)
+
+
 class TestBuilderValidation:
     @pytest.mark.parametrize("threshold", [1, 0, -3])
     def test_threshold_below_profile_minimum_is_rejected(self, threshold: int) -> None:
