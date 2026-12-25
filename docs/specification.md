@@ -303,6 +303,73 @@ on disk. Both implement the same counting rules. `auto` chooses DuckDB above
 
 </details>
 
+### 2.1 Automatic threshold
+
+Set `coverage.min_structure_support: auto`, pass `--min-support auto` to
+`select` or `run`, or compare thresholds first with `envtok tune`.
+
+| Setting | Threshold chosen |
+|---|---|
+| `coverage.atom_budget` or `coverage.atom_fraction` | Most distinct full tokens within the budget, then fewest atoms |
+| neither | Largest `full_token_coverage - atom_retention`, then most tokens |
+
+Remaining ties go to the lowest *T*, which has the finest classes. No other
+threshold keeps more tokens without costing more atoms. If no threshold fits
+the budget, the run stops and reports the smallest subset. Try
+`selection.prune_after_repair: true`, which can drop redundant structures.
+
+The rule without a budget is a convention: it trades one percent of the tokens
+for one percent of the atoms. It usually gives *T* = 2. Set a budget if you need
+a smaller subset.
+
+<details>
+<summary>Why the search is complete, how to tune large pools and what is saved</summary>
+
+Raising *T* changes nothing until it passes the smallest support of a class
+formed on the ladder. EnvTok jumps from one such point to the next, so its trials
+include every selection that some *T* gives. A bisection could miss the best,
+because the atom count can rise and fall with *T*.
+[Proofs](https://github.com/LouieSlocombe/py-envtok-lean#choosing-hyperparameters)
+
+Each trial repeats fitting and selection, but not tokenisation. A synthetic pool
+of 5,000 structures needed 303 trials and 43 s. For larger pools, set
+`coverage.support_step: 0.1` to raise *T* by at least 10% each time. The same
+pool then took 71 trials and 13 s, but the best threshold may lie between two
+trials. Follow progress with `envtok -v`.
+
+`support_tuning.json` lists the atoms and tokens of every trial. `envtok tune`
+writes it to the work directory. With `auto`, `select` and `run` write it to the
+selection directory, whose `config.resolved.yaml` holds the chosen number.
+With `selection.stratify_by`, all strata share one threshold.
+
+</details>
+
+<details>
+<summary>Choose the threshold by the error of trained models</summary>
+
+Coverage does not predict model error, so compare trained models if you can.
+Trials that repeat an earlier subset name it in `same_subset_as` and need no
+second model.
+
+1. Note the thresholds you would favour before seeing any loss, such as the
+   automatic choice and 100.
+2. Export the subsets with `envtok sweep` and `envtok export`, and train on each.
+3. Measure each model's mean loss on development data that played no part in
+   selection or training. Scale the losses to lie between 0 and 1.
+4. Count independent groups. Frames of one parent structure are one group.
+
+```python
+from envtok import pick_by_loss
+
+threshold = pick_by_loss({2: 0.21, 10: 0.24, 100: 0.30}, proposals=[2, 100], groups=201)
+```
+
+With probability 0.95 the result is close to both the best proposal and the best
+trained model. The margin shrinks with the number of groups.
+[Margins and proof](https://github.com/LouieSlocombe/py-envtok-lean#choosing-the-method)
+
+</details>
+
 ## 3. Selection (`mode: cover`)
 
 The periodic selector favours structures that cover the most new classes
@@ -323,9 +390,9 @@ Each record costs its original atom count. The selector follows these steps.
    class (`mandatory`).
 2. Add the record with the most newly covered classes per atom (`cover`).
    Break ties by fewer atoms, then lower stable rank.
-3. With `prune: true`, visit largest records first, breaking ties by rank.
-   Remove a record if its classes remain covered. Repeat until stable and
-   keep every user-required record.
+3. With `prune: true`, visit each record once, largest first, breaking ties by
+   rank. Remove a record if its classes remain covered. Keep every user-required
+   record.
 4. With `presence_constraints: reference`, repair each family in order.
    Add the record supplying the most missing signatures, then break ties by
    fewer atoms and lower rank (`repair:<family>`).
@@ -458,6 +525,7 @@ For export, also keep the original source files.
 | `report.html` | a readable report |
 | `classes/` | frozen token-to-class mapping, classes, presence targets |
 | `run.json` | for CLI selections, the resolved configuration, fit threshold and path to the token index used by `report`, `baseline` and `export` |
+| `support_tuning.json` | for an automatic threshold, every trial and the rule that chose between them |
 | `subset.extxyz`, `subset.db` or `subset.h5` | optional export from the original sources |
 
 DuckDB recomputes coverage from selected IDs, cached incidence and the

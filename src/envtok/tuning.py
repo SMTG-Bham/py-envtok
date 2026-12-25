@@ -11,7 +11,8 @@ the least detail, so the atom count alone cannot choose T. Two rules weigh them:
   within it.
 * Without one, take the trial with the largest ``full_token_coverage -
   atom_retention``. This trades one percent of the tokens for one percent of the
-  atoms. It is a convention, not an estimate of model error.
+  atoms. It usually gives T=2, because coarser classes lose tokens faster than they
+  save atoms. It is a convention, not an estimate of model error.
 
 Neither choice can be beaten in both atoms and detail. To choose by the error of a
 trained model instead, see :func:`pick_by_loss`. The theorems are in

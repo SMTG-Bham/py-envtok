@@ -195,7 +195,8 @@ class Selector:
         if mode == "budget":
             raise NotImplementedError(
                 "budget mode is reserved: it will stay within an atom budget and "
-                "report every unmet requirement. Use mode='cover' with a T sweep"
+                "report every unmet requirement. Use mode='cover' and choose T "
+                "with `envtok tune --atom-budget`"
             )
         if cost != "atoms":
             raise ConfigError("cost must be 'atoms' (original atom count)")

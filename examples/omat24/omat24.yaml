@@ -26,7 +26,7 @@ tokenizer:
   charge_key: charge
 
 coverage:
-  min_structure_support: 100        # Minimum distinct-record support per signature.
+  min_structure_support: 100        # Minimum distinct-record support per signature, or auto.
   support_unit: record
   split: train
 

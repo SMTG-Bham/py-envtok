@@ -142,17 +142,37 @@ identical sites contributes one vote. At the example threshold of 2, a
 signature found in only one structure moves to a coarser level. The final
 fallback groups sites by element.
 
-The threshold must be at least 2 and defaults to 100 when omitted. Try a
-sweep to see how much detail each threshold retains. It reuses the token
-cache.
+The threshold must be at least 2 and defaults to 100 when omitted. **To let
+EnvTok choose it**, say how many atoms you can afford.
+
+```yaml
+coverage:
+  min_structure_support: auto
+  atom_fraction: 0.25   # or atom_budget: 50000
+```
+
+EnvTok then keeps the most distinct full tokens that fit. It tries every
+threshold at which the classes change, so no other value does better. To see
+the choice before running, use `envtok tune`. Both write every trial to
+`support_tuning.json` and reuse the token cache.
+
+```bash
+envtok tune --config dataset.yaml --atom-fraction 0.25
+```
+
+Without a budget, `auto` takes the largest token coverage minus atom
+retention. This usually gives a threshold of 2, because coarser classes lose
+tokens faster than they save atoms. Neither rule predicts model error.
+[Tuning rules, large pools and held-out losses](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/specification.md#21-automatic-threshold)
+
+To write a selection and report at thresholds of your choice, run a sweep and
+compare `selected_atoms` with `full_token_coverage` in
+`runs/my-dataset/sweep_summary.json`. Raising the threshold can increase or
+decrease the atom count.
 
 ```bash
 envtok sweep --config dataset.yaml --min-support 2 10 100
 ```
-
-In `runs/my-dataset/sweep_summary.json`, compare `selected_atoms` with
-`full_token_coverage`. Raising the threshold can increase or decrease
-the atom count.
 
 </details>
 
@@ -247,6 +267,10 @@ selection.export(output / "subset.extxyz", corpus=corpus)
 
 This run selects one of the three structures and covers the single fitted
 class. Open `al-demo/selection/subset.extxyz` to see which cell it kept.
+
+To choose the threshold from the data, call
+`envtok.tune_support(cache, atom_fraction=0.25)` and pass its
+`min_structure_support` to `CoverageBuilder`.
 
 For YAML input, use `Corpus.from_source("dataset.yaml")`. File-based
 constructors accept `dataset`, `revision` and `split`. For a one-shot iterator,

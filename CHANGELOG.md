@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Choose the periodic support threshold automatically with
+  `coverage.min_structure_support: auto`, `--min-support auto` or `envtok tune`.
+  Give an `atom_budget` or `atom_fraction` to keep the most distinct tokens that
+  fit. EnvTok tries every threshold that gives a different selection, following
+  the proofs in [py-envtok-lean](https://github.com/LouieSlocombe/py-envtok-lean).
+  The default threshold is still 100.
+  [Tuning rules](docs/specification.md#21-automatic-threshold)
+- `tune_support` offers the same choice in Python. `pick_by_loss` chooses a
+  threshold from the held-out losses of trained models.
+- Presence repair finds each structure with a lazy heap, which speeds up
+  selection at high thresholds. Selections do not change.
 - Fixed molecular runs that stopped with `conflicting lineage for token` when
   an interatomic distance lay about 1e-10 bin widths below a bin edge.
   Coarser distance bins of fallback tokens now merge the finest bins instead of
