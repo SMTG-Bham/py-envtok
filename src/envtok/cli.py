@@ -80,10 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--min-support",
             type=_support,
-            help="override the minimum training-record support (a number, or auto "
-            "for periodic input)",
+            help="override the minimum training-record support (a number or auto)",
         )
-    tune = with_config("tune", "choose the periodic support threshold from the pool")
+    tune = with_config("tune", "choose the support threshold from the pool")
     budget = tune.add_mutually_exclusive_group()
     budget.add_argument(
         "--atom-budget", type=int, help="most atoms the subset may contain"

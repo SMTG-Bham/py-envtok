@@ -7,8 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
+import envtok.molecular.pipeline as pipeline_module
+from envtok.cli import main
 from envtok.errors import ConfigError
+from envtok.molecular import MolecularPipeline, load_molecular_config
 from envtok.molecular.selection import (
     Candidate,
     MolecularSelectionResult,
@@ -18,6 +22,7 @@ from envtok.molecular.selection import (
 )
 from envtok.molecular.tuning import SourceSupportTuning, tune_source_support
 
+OMOL = Path(__file__).parents[1] / "examples/molecular/omol/sample.extxyz"
 Lineages = dict[str, list[tuple[str, str, str]]]
 
 
@@ -208,3 +213,112 @@ def test_the_summary_names_the_rule(tmp_path: Path) -> None:
     )
     assert budgeted.to_dict()["rule"] == "atom_budget"
     assert budgeted.to_dict()["background_reserve_fraction"] == 0.1
+
+
+@pytest.fixture
+def omol(tmp_path: Path) -> dict[str, Any]:
+    """The bundled OMol25 sample: 29 configurations with 650 atoms."""
+    return {
+        "profile": "molecular_v1",
+        "source": {"path": str(OMOL), "label_namespace": "test"},
+        "geometry": {"backend": "radial"},
+        "hierarchy": {"min_source_support": "auto"},
+        "selection": {"mode": "budget", "atom_fraction": 0.25},
+        "execution": {"workdir": str(tmp_path / "runs")},
+        "output": {"format": "none"},
+    }
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"mode": "budget", "atom_fraction": 0.25},
+        {"mode": "budget", "atom_budget": 300, "background_reserve_fraction": 0.2},
+        {"mode": "cover"},
+    ],
+)
+def test_an_automatic_run_matches_a_run_with_the_chosen_number(
+    omol: dict[str, Any], selection: dict[str, Any]
+) -> None:
+    omol["selection"] = selection
+    automatic = MolecularPipeline(omol)
+    result = automatic.select()
+    tuning = automatic.tuning
+    assert tuning is not None
+    assert result.complete
+    core = [rid for rid, why in result.reasons.items() if why == "chemical_core"]
+    rows = automatic.ingest().candidates
+    assert sum(r.natoms for r in rows if r.record_id in core) == tuning.best.atoms
+    assert len(core) == tuning.best.configurations
+    assert len(result.target_counts) == tuning.best.targets
+    summary = automatic.directory / "support_tuning.json"
+    assert json.loads(summary.read_text()) == tuning.to_dict()
+
+    omol["hierarchy"] = {"min_source_support": tuning.min_source_support}
+    fixed = MolecularPipeline(omol)
+    assert fixed.select() == result
+    assert fixed.tuning is None
+    assert not (fixed.directory / "support_tuning.json").exists()
+
+
+def test_a_reopened_automatic_run_keeps_its_targets(
+    omol: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = MolecularPipeline(omol)
+    result = pipeline.select()
+    monkeypatch.setattr(pipeline_module, "tune_source_support", None)
+    saved = MolecularPipeline.load_run(pipeline.directory)
+    assert saved.settings["hierarchy"]["min_source_support"] == "auto"
+    assert saved.select().selected_ids == result.selected_ids
+    assert saved.audit()["complete"]
+
+
+def test_tune_can_replace_the_configured_budget(omol: dict[str, Any]) -> None:
+    pipeline = MolecularPipeline(omol)
+    assert pipeline.tune().atom_budget == 162
+    assert pipeline.tune(atom_fraction=0.5).atom_budget == 325
+    assert pipeline.tune(atom_budget=650).min_source_support == 1
+    with pytest.raises(ConfigError, match="not both"):
+        pipeline.tune(atom_budget=100, atom_fraction=0.5)
+    with pytest.raises(ConfigError, match="positive integer"):
+        pipeline.tune(atom_budget=0)
+    omol["selection"] = {"mode": "cover"}
+    omol["hierarchy"] = {"min_source_support": 7}
+    cover = MolecularPipeline(omol)
+    assert cover.tune().atom_budget is None
+    assert cover.tune(atom_budget=100).atom_budget == 100
+
+
+def test_only_auto_is_accepted_as_text(omol: dict[str, Any]) -> None:
+    load_molecular_config(omol)
+    for value in ("Auto", "20", "", None, 0):
+        omol["hierarchy"] = {"min_source_support": value}
+        with pytest.raises(ConfigError, match="min_source_support must be"):
+            load_molecular_config(omol)
+
+
+def test_command_line(
+    omol: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    omol["hierarchy"] = {"min_source_support": 5}
+    path = tmp_path / "omol.yaml"
+    path.write_text(yaml.safe_dump(omol))
+
+    def call(*arguments: str) -> dict[str, Any]:
+        assert main([arguments[0], "--config", str(path), *arguments[1:]]) == 0
+        output: dict[str, Any] = json.loads(capsys.readouterr().out)
+        return output
+
+    tuned = call("tune")
+    assert tuned["min_source_support"] == 2
+    assert tuned["core_atoms"] == 48
+    assert Path(tuned["summary"]) == tmp_path / "runs" / "support_tuning.json"
+    assert call("tune", "--atom-budget", "650")["min_source_support"] == 1
+    for command in ("select", "run"):
+        assert call(command, "--min-support", "auto")["min_source_support"] == 2
+        assert "min_source_support" not in call(command)
+    omol["hierarchy"] = {"min_source_support": "auto"}
+    path.write_text(yaml.safe_dump(omol))
+    assert call("build-targets")["min_source_support"] == 2
+    assert main(["tune", "--config", str(path), "--atom-budget", "30"]) == 2
+    assert "within 30 atoms; the closest is 2" in capsys.readouterr().err

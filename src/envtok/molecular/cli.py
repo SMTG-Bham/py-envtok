@@ -51,6 +51,13 @@ def _export_target(
     return target
 
 
+def _chosen(pipeline: MolecularPipeline) -> dict[str, int]:
+    """The threshold, if this command chose it."""
+    if pipeline.tuning is None:
+        return {}
+    return {"min_source_support": pipeline.tuning.min_source_support}
+
+
 def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dispatch
     """Execute one molecular stage and return a concise machine-readable result."""
     command = arguments.command
@@ -63,7 +70,7 @@ def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dis
     min_support = getattr(arguments, "min_support", None)
     if min_support is not None:
         if isinstance(min_support, list):
-            raise ConfigError("molecular sweep is not supported; use benchmark")
+            raise ConfigError("molecular sweep is not supported; use tune")
         data = pipeline.settings
         data["hierarchy"]["min_source_support"] = min_support
         pipeline = MolecularPipeline(data)
@@ -91,6 +98,15 @@ def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dis
             "candidates": len(candidates),
             "mandatory_targets": len(mandatory),
             "manifest": pipeline.directory / "targets.json",
+            **_chosen(pipeline),
+        }
+    if command == "tune":
+        tuning = pipeline.tune(
+            atom_budget=arguments.atom_budget, atom_fraction=arguments.atom_fraction
+        )
+        return {
+            **tuning.to_dict()["best"],
+            "summary": tuning.write(pipeline.directory.parent),
         }
     if command == "select":
         result = pipeline.select()
@@ -99,6 +115,7 @@ def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dis
             "complete": result.complete,
             "selected_atoms": result.achieved_cost,
             "unmet_constraints": len(result.unmet),
+            **_chosen(pipeline),
         }
     if command == "run":
         directory = pipeline.run()
@@ -108,6 +125,7 @@ def dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - stage dis
             "complete": report["complete"],
             "selected_atoms": report["achieved_cost"],
             "unmet_constraints": len(report["unmet_constraints"]),
+            **_chosen(pipeline),
         }
     if command in {"audit", "report"}:
         return pipeline.audit()

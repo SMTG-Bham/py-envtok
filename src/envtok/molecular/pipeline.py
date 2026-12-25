@@ -22,6 +22,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
 
+from envtok.config import AUTO
 from envtok.errors import ConfigError, CoverageError, StaleCacheError
 from envtok.execution import parse_size, resident_bytes
 from envtok.molecular.config import (
@@ -76,8 +77,10 @@ from envtok.molecular.selection import (
     mandatory_targets,
     select_candidates,
 )
+from envtok.molecular.tuning import SourceSupportTuning, tune_source_support
 from envtok.records import SourceRef, Split
 from envtok.selection.incidence import check_budget
+from envtok.tuning import check_settings
 
 IMPLEMENTATION_VERSION = "molecular_v1.10"
 _FEATURE_IMPLEMENTATION_VERSION = "molecular_v1.10"
@@ -425,6 +428,7 @@ class MolecularPipeline:
             ]
             | None
         ) = None
+        self.tuning: SourceSupportTuning | None = None
         self.timings: dict[str, float] = {}
 
     @classmethod
@@ -475,6 +479,7 @@ class MolecularPipeline:
         self._features = None
         self._descriptors = None
         self._built = None
+        self.tuning = None
         self.timings = {}
         self._check_source()
         self._frozen_targets()
@@ -802,9 +807,14 @@ class MolecularPipeline:
         features = self.featurize()
         families = {f.record_id: f.family_id for f in features}
         hierarchy_settings = self.settings["hierarchy"]
+        support = hierarchy_settings["min_source_support"]
+        if support == AUTO:
+            self.tuning = self.tune()
+            self.tuning.write(self.directory)
+            support = self.tuning.min_source_support
         hierarchy = build_hierarchy(
             {f.record_id: f.token_hierarchy for f in features},
-            hierarchy_settings["min_source_support"],
+            support,
             family_ids=families,
             rare_policy=hierarchy_settings["rare_policy"],
         )
@@ -847,6 +857,40 @@ class MolecularPipeline:
         self.timings["targets_seconds"] = time.perf_counter() - start
         return self._built
 
+    def tune(
+        self, *, atom_budget: int | None = None, atom_fraction: float | None = None
+    ) -> SourceSupportTuning:
+        """Choose ``hierarchy.min_source_support`` for the training candidates.
+
+        Args:
+            atom_budget: Replaces the configured selection budget.
+            atom_fraction: Replaces it by a fraction of the candidate atoms.
+
+        Returns:
+            The trials and the chosen threshold.
+        """
+        check_settings(atom_budget, atom_fraction, 0)
+        if atom_fraction is not None:
+            atom_budget = self._atoms_in(atom_fraction)
+        elif atom_budget is None:
+            atom_budget = self.atom_budget()
+        features = self.featurize()
+        records = self._candidate_index().rows
+        hierarchy, selection = self.settings["hierarchy"], self.settings["selection"]
+        start = time.perf_counter()
+        tuning = tune_source_support(
+            {f.record_id: f.token_hierarchy for f in features},
+            {f.record_id: records[f.record_id].natoms for f in features},
+            safeguards={f.record_id: frozenset(f.safeguard_targets) for f in features},
+            representatives=hierarchy["min_selected_representatives"],
+            rare_policy=hierarchy["rare_policy"],
+            atom_budget=atom_budget,
+            reserve=selection["background_reserve_fraction"],
+            prune=selection["prune"],
+        )
+        self.timings["tune_seconds"] = time.perf_counter() - start
+        return tuning
+
     def descriptor_rows(
         self, hierarchy: HierarchyResult
     ) -> dict[str, list[tuple[str, Any]]]:
@@ -866,10 +910,13 @@ class MolecularPipeline:
             return None
         if selection["atom_budget"] is not None:
             return int(selection["atom_budget"])
+        return self._atoms_in(selection["atom_fraction"])
+
+    def _atoms_in(self, fraction: float) -> int:
         self._check_source()
         return math.floor(
             sum(r.natoms for r in self._candidate_index().rows.values())
-            * float(selection["atom_fraction"])
+            * float(fraction)
         )
 
     def select(self) -> MolecularSelectionResult:

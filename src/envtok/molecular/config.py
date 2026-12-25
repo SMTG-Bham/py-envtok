@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from envtok.config import AUTO
 from envtok.errors import ConfigError
 from envtok.execution import parse_size
 
@@ -176,11 +177,13 @@ def _validate(data: dict[str, Any]) -> None:  # noqa: PLR0912, PLR0915 - explici
             raise ConfigError(f"{section}.{key} must be boolean")
     for section, keys in {
         "geometry": ("n_max",),
-        "hierarchy": ("min_source_support", "min_selected_representatives"),
+        "hierarchy": ("min_selected_representatives",),
         "selection": ("prototype_cap", "reservoir_size"),
     }.items():
         for key in keys:
             _number(data[section], key, minimum=1, integer=True)
+    if data["hierarchy"]["min_source_support"] != AUTO:
+        _number(data["hierarchy"], "min_source_support", minimum=1, integer=True)
     _number(data["chemistry"], "graph_radius", integer=True)
     _number(data["geometry"], "radial_bins", minimum=2, integer=True)
     _number(data["geometry"], "l_max", integer=True)
