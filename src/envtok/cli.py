@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from envtok import __version__
+from envtok.config import AUTO
 from envtok.errors import ConfigError, EnvTokError
 from envtok.export import write_report
 from envtok.molecular import cli as molecular_cli
@@ -17,6 +18,17 @@ from envtok.pipeline import Pipeline, load_selection, random_baselines
 
 def _print(data: Any) -> None:
     sys.stdout.write(json.dumps(data, indent=1, default=str) + "\n")
+
+
+def _support(text: str) -> int | str:
+    if text == AUTO:
+        return AUTO
+    try:
+        return int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected a number or {AUTO!r}, got {text!r}"
+        ) from None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -67,9 +79,18 @@ def build_parser() -> argparse.ArgumentParser:
         sub = with_config(name, text)
         sub.add_argument(
             "--min-support",
-            type=int,
-            help="override the minimum training-record support",
+            type=_support,
+            help="override the minimum training-record support (a number, or auto "
+            "for periodic input)",
         )
+    tune = with_config("tune", "choose the periodic support threshold from the pool")
+    budget = tune.add_mutually_exclusive_group()
+    budget.add_argument(
+        "--atom-budget", type=int, help="most atoms the subset may contain"
+    )
+    budget.add_argument(
+        "--atom-fraction", type=float, help="budget as a fraction of eligible atoms"
+    )
     sweep = with_config(
         "sweep", "compare periodic support thresholds using one token cache"
     )
@@ -123,6 +144,14 @@ def _dispatch(arguments: argparse.Namespace) -> Any:  # noqa: PLR0911 - one exit
         return {"selection": directory}
     if command == "run":
         return {"selection": pipeline.run(arguments.min_support)}
+    if command == "tune":
+        tuning = pipeline.tune(
+            atom_budget=arguments.atom_budget, atom_fraction=arguments.atom_fraction
+        )
+        return {
+            **tuning.to_dict()["best"],
+            "summary": tuning.write(pipeline.workdir),
+        }
     return {"summary": pipeline.sweep(arguments.min_support)}
 
 

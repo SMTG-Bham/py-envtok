@@ -117,6 +117,14 @@ class TestConfig:
             ({"source": {"adapter": "extxyz", "path": "x"}}, "section 'source'"),
             ({"corpus": {"deduplicate": True}}, "deduplicate"),
             ({"coverage": {"support_unit": "group"}}, "support_unit"),
+            ({"coverage": {"min_structure_support": "best"}}, "integer or 'auto'"),
+            ({"coverage": {"atom_budget": 9}}, "need min_structure_support: auto"),
+            ({"coverage": {"atom_fraction": 0.5}}, "need min_structure_support: auto"),
+            (
+                {"coverage": {"min_structure_support": "auto", "atom_budget": -1}},
+                "atom_budget must be a positive integer",
+            ),
+            ({"coverage": {"support_step": -1}}, "support_step"),
             ({"output": {"preserve_labels": False}}, "preserve_labels"),
             ({"output": {"format": "cif"}}, "output.format"),
         ],
@@ -326,6 +334,48 @@ class TestPipeline:
         assert all(0 < row["atom_retention"] <= 1 for row in summary)
         assert summary[1]["directory"] == str(directory)
 
+    def test_automatic_support_is_recorded_and_reloads(
+        self, shared_workdir: Path
+    ) -> None:
+        pipeline = Pipeline(
+            config_for(
+                shared_workdir,
+                coverage={"min_structure_support": "auto", "atom_budget": 60},
+            )
+        )
+        result, directory = pipeline.select()
+        saved = json.loads((directory / "support_tuning.json").read_text())
+        threshold = result.classes.min_support
+        assert saved["best"]["min_structure_support"] == threshold
+        assert saved["best"]["selected_atoms"] == result.natoms <= 60
+        assert directory.name.startswith(f"selection-T{threshold}-")
+        # A fixed threshold gives the same run, and the saved run needs no tuning.
+        _, fixed = Pipeline(config_for(shared_workdir)).select(threshold)
+        assert fixed == directory
+        coverage = yaml.safe_load((directory / "config.resolved.yaml").read_text())[
+            "coverage"
+        ]
+        assert coverage["min_structure_support"] == threshold
+        assert coverage["atom_budget"] is None
+        reloaded, again = load_selection(directory)
+        assert again.record_ids == result.record_ids
+        assert reloaded.config.coverage.min_structure_support == threshold
+        with pytest.raises(ConfigError, match="fitting needs a number"):
+            pipeline.fit_and_select(pipeline.cache())
+        unlimited = pipeline.tune(atom_fraction=1.0)
+        assert unlimited.atom_budget == unlimited.atoms
+        assert (
+            unlimited.best.full_tokens
+            >= saved["eligible"]["full_tokens"] * (saved["best"]["full_token_coverage"])
+        )
+
+    def test_a_fractional_support_is_rejected(self, shared_workdir: Path) -> None:
+        pipeline = Pipeline(
+            config_for(shared_workdir, coverage={"min_structure_support": 2.5})
+        )
+        with pytest.raises(ConfigError, match="must be an integer"):
+            pipeline.select()
+
     def test_reload_and_random_baselines(
         self,
         selection: tuple[Pipeline, SelectionResult, Path],
@@ -394,6 +444,14 @@ class TestPipeline:
         assert all("@charge=" in s.reason for s in result.selected)
         report = result.validate()
         assert len(report["strata"]) == 2
+        tuning = stratified.tune()
+        assert len(tuning.trials) > 1
+        for trial in tuning.trials:
+            at = stratified.fit_and_select(
+                stratified.cache(), trial.min_structure_support
+            )
+            assert (trial.structures, trial.atoms) == (len(at.selected), at.natoms)
+            assert trial.classes == sum(part.classes.n_classes for _, part in at.strata)
         _, reloaded = load_selection(directory)
         assert reloaded.record_ids == result.record_ids
         assert reloaded.validate()["strata"] == report["strata"]
@@ -466,6 +524,17 @@ class TestCli:
             ["sweep", "--config", config, "--min-support", "2", "3"], capsys
         )
         assert Path(sweep["summary"]).exists()
+        tuned = self.run(["tune", "--config", config, "--atom-budget", "60"], capsys)
+        assert tuned["selected_atoms"] <= 60
+        saved = json.loads(Path(tuned["summary"]).read_text())
+        assert saved["best"].items() <= tuned.items()
+        automatic = Path(
+            self.run(["run", "--config", config, "--min-support", "auto"], capsys)[
+                "selection"
+            ]
+        )
+        assert (automatic / "support_tuning.json").exists()
+        assert (automatic / "subset.extxyz").exists()
         frozen = {
             path: path.read_bytes()
             for path in run_dir.rglob("*")
@@ -505,6 +574,13 @@ class TestCli:
         path.write_text(yaml.safe_dump(config_for(tmp_path / "empty")))
         assert main(["index", "--config", str(path)]) == 2
         assert "envtok: error: nothing tokenised" in capsys.readouterr().err
+
+    def test_support_must_be_a_number_or_auto(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            main(["run", "--config", "c.yaml", "--min-support", "best"])
+        assert "expected a number or 'auto', got 'best'" in capsys.readouterr().err
 
     def test_module_entry_point(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

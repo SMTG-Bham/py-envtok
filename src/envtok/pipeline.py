@@ -14,11 +14,11 @@ from typing import Any
 
 import pyarrow.parquet as pq
 
-from envtok.coarsen import CoverageBuilder, CoverageClasses, eligible_mask
-from envtok.config import EnvTokConfig, load_config
+from envtok.coarsen import CoverageBuilder, CoverageClasses, Pool, eligible_mask
+from envtok.config import AUTO, EnvTokConfig, load_config
 from envtok.corpus import Corpus
 from envtok.errors import ConfigError
-from envtok.records import Split, validate_record
+from envtok.records import JSONScalar, Split, validate_record
 from envtok.selection import (
     Selected,
     SelectionResult,
@@ -30,6 +30,7 @@ from envtok.selection import (
 from envtok.store.cache import CACHE_FILE, TokenCache, cache_keys
 from envtok.tokenization import Tokenizer
 from envtok.tokenizer.charge import resolve_net_charge
+from envtok.tuning import SupportTuning, tune_pools
 
 LOGGER = logging.getLogger("envtok")
 RUN_FILE = "run.json"
@@ -71,12 +72,18 @@ class Pipeline:
             execution=self.execution,
         )
 
-    def builder(self, min_support: int | None = None) -> CoverageBuilder:
+    def builder(self, min_support: int | str | None = None) -> CoverageBuilder:
         """Return the configured class builder."""
         coverage = self.config.coverage
+        support = coverage.min_structure_support if min_support is None else min_support
+        if isinstance(support, str):
+            raise ConfigError(
+                f"fitting needs a number for min_structure_support, got {support!r}; "
+                "select, run and tune can choose it"
+            )
         return CoverageBuilder(
             self.profile,
-            coverage.min_structure_support if min_support is None else min_support,
+            support,
             invalid_record_policy=self.config.corpus.invalid_record_policy,
             backend=coverage.backend,
             execution=self.execution,
@@ -201,7 +208,7 @@ class Pipeline:
         )
 
     def fit_and_select(
-        self, cache: TokenCache, min_support: int | None = None
+        self, cache: TokenCache, min_support: int | str | None = None
     ) -> SelectionResult:
         """Fit the classes and select, stratified if configured.
 
@@ -219,6 +226,27 @@ class Pipeline:
         keys = self.config.selection.stratify_by
         if not keys:
             return selector.select(global_classes)
+        parts = [
+            (
+                stratum,
+                part.select(
+                    builder.fit_pool(pool, cache=cache, split=split, where=stratum)
+                ),
+            )
+            for stratum, pool, part in self._strata(cache, builder)
+        ]
+        return combine_strata(
+            global_classes, parts, {**selector.settings, "stratify_by": list(keys)}
+        )
+
+    def _strata(
+        self, cache: TokenCache, builder: CoverageBuilder
+    ) -> list[tuple[dict[str, JSONScalar], Pool, Selector]]:
+        """Pool and selector of every protected stratum.
+
+        Each selector requires only the configured records of its own stratum.
+        """
+        split = Split.parse(self.config.coverage.split)
         structures = cache.read("structures")
         mask = eligible_mask(structures, split, builder.invalid_record_policy)
         metadata = [
@@ -230,18 +258,54 @@ class Pipeline:
         ]
         required = set(self.config.selection.required_records)
         placed: set[str] = set()
-        parts = []
-        for stratum in strata_values(metadata, keys):
-            classes = builder.fit(cache, split, where=stratum)
-            mine = sorted(required & set(classes.pool.record_ids.tolist()))
+        strata = []
+        for stratum in strata_values(metadata, self.config.selection.stratify_by):
+            pool = builder.load_pool(cache, split, where=stratum)
+            mine = sorted(required & set(pool.record_ids.tolist()))
             placed.update(mine)
-            parts.append((stratum, self.selector(mine).select(classes)))
+            strata.append((stratum, pool, self.selector(mine)))
         if required - placed:
             raise ConfigError(
                 f"required records are not eligible: {sorted(required - placed)[:5]}"
             )
-        return combine_strata(
-            global_classes, parts, {**selector.settings, "stratify_by": list(keys)}
+        return strata
+
+    def tune(
+        self,
+        cache: TokenCache | None = None,
+        *,
+        atom_budget: int | None = None,
+        atom_fraction: float | None = None,
+    ) -> SupportTuning:
+        """Choose the threshold T for the configured pool and selector.
+
+        All strata share one threshold.
+
+        Args:
+            cache: Indexed cache (built when omitted).
+            atom_budget: Replaces the configured budget or fraction.
+            atom_fraction: Replaces the configured budget or fraction.
+
+        Returns:
+            The trials and the chosen threshold.
+        """
+        cache = self.cache() if cache is None else cache
+        coverage = self.config.coverage
+        if atom_budget is None and atom_fraction is None:
+            atom_budget = coverage.atom_budget
+            atom_fraction = coverage.atom_fraction
+        builder = self.builder(self.profile.min_support)
+        pool = builder.load_pool(cache, coverage.split)
+        parts = [(pool, self.selector())]
+        if self.config.selection.stratify_by:
+            parts = [(p, selector) for _, p, selector in self._strata(cache, builder)]
+        return tune_pools(
+            pool,
+            parts,
+            builder,
+            atom_budget=atom_budget,
+            atom_fraction=atom_fraction,
+            step=coverage.support_step,
         )
 
     def selection_dir(self, result: SelectionResult) -> Path:
@@ -251,21 +315,38 @@ class Pipeline:
             / f"selection-T{result.classes.min_support}-{result.fingerprint[:8]}"
         )
 
-    def select(self, min_support: int | None = None) -> tuple[SelectionResult, Path]:
+    def select(
+        self, min_support: int | str | None = None
+    ) -> tuple[SelectionResult, Path]:
         """Fit, select, validate and write the manifest.
 
+        The saved configuration holds the threshold that was used. When it was
+        chosen automatically, ``support_tuning.json`` records how.
+
         Args:
-            min_support: Override the threshold T.
+            min_support: Override the threshold T, with a number or ``"auto"``.
 
         Returns:
             The selection and its output directory.
         """
         cache = self.cache()
+        if min_support is None:
+            min_support = self.config.coverage.min_structure_support
+        tuning = None
+        if min_support == AUTO:
+            tuning = self.tune(cache)
+            min_support = tuning.min_structure_support
         result = self.fit_and_select(cache, min_support)
         directory = self.selection_dir(result)
         resolved = self.config.resolved()
-        resolved["coverage"]["min_structure_support"] = result.classes.min_support
+        resolved["coverage"].update(
+            min_structure_support=result.classes.min_support,
+            atom_budget=None,
+            atom_fraction=None,
+        )
         result.write_manifest(directory, config=resolved)
+        if tuning is not None:
+            tuning.write(directory)
         (directory / RUN_FILE).write_text(
             json.dumps(
                 {
@@ -297,7 +378,7 @@ class Pipeline:
         target = path or directory / f"subset{suffix}"
         return result.export(target, format=output.format, annotate=output.annotate)
 
-    def run(self, min_support: int | None = None) -> Path:
+    def run(self, min_support: int | str | None = None) -> Path:
         """Run every stage and export the subset.
 
         Returns:

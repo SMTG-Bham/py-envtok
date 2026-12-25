@@ -24,8 +24,11 @@ from envtok.profiles import (
     with_net_charge,
 )
 from envtok.records import Split
+from envtok.tuning import check_settings
 
 SCHEMA_VERSION = 1
+AUTO = "auto"
+"""Value of ``coverage.min_structure_support`` that chooses T from the pool."""
 T = TypeVar("T")
 
 
@@ -75,9 +78,16 @@ class TokenizerConfig:
 
 @dataclass(frozen=True, slots=True)
 class CoverageConfig:
-    """The ``coverage`` section."""
+    """The ``coverage`` section.
 
-    min_structure_support: int = 100
+    The budget and the step apply only when ``min_structure_support`` is
+    ``auto``.
+    """
+
+    min_structure_support: int | str = 100
+    atom_budget: int | None = None
+    atom_fraction: float | None = None
+    support_step: float = 0.0
     support_unit: str = "record"
     split: str = "train"
     backend: str = "auto"
@@ -172,6 +182,20 @@ class EnvTokConfig:
             )
         if self.coverage.support_unit != "record":
             raise ConfigError("coverage.support_unit must be 'record'")
+        coverage = self.coverage
+        check_settings(
+            coverage.atom_budget, coverage.atom_fraction, coverage.support_step
+        )
+        if coverage.min_structure_support != AUTO:
+            if isinstance(coverage.min_structure_support, str):
+                raise ConfigError(
+                    f"coverage.min_structure_support must be an integer or {AUTO!r}"
+                )
+            if (coverage.atom_budget, coverage.atom_fraction) != (None, None):
+                raise ConfigError(
+                    "coverage.atom_budget and coverage.atom_fraction need "
+                    f"min_structure_support: {AUTO}"
+                )
         if not self.output.preserve_labels:
             raise ConfigError(
                 "output.preserve_labels must be true; labels are never dropped"
