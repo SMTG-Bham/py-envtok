@@ -73,6 +73,7 @@ from envtok.molecular.selection import (
     MolecularSelectionResult,
     Target,
     build_hierarchy,
+    mandatory_targets,
     select_candidates,
 )
 from envtok.records import SourceRef, Split
@@ -836,11 +837,9 @@ class MolecularPipeline:
             )
             for f in features
         )
-        mandatory = {
-            token: Target(hierarchy_settings["min_selected_representatives"])
-            for row in candidates
-            for token in sorted(row.targets - hierarchy.optional_targets)
-        }
+        mandatory = mandatory_targets(
+            candidates, hierarchy, hierarchy_settings["min_selected_representatives"]
+        )
         write_targets(
             self.directory, (candidates, mandatory, hierarchy, regions), atom_classes
         )

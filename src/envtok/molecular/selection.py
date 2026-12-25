@@ -108,6 +108,17 @@ def build_hierarchy(
     )
 
 
+def mandatory_targets(
+    candidates: Sequence[Candidate], hierarchy: HierarchyResult, representatives: int
+) -> dict[str, Target]:
+    """Require every target except the optional rare classes."""
+    return {
+        token: Target(representatives)
+        for row in candidates
+        for token in sorted(row.targets - hierarchy.optional_targets)
+    }
+
+
 def _witnesses(
     lineages: Mapping[str, Sequence[Sequence[str]]],
     family_ids: Mapping[str, str | None] | None,

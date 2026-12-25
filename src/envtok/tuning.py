@@ -122,10 +122,15 @@ class SupportTuning:
 
     def write(self, directory: str | Path) -> Path:
         """Write ``support_tuning.json`` and return its path."""
-        path = Path(directory) / TUNING_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.to_dict(), indent=1) + "\n")
-        return path
+        return write_tuning(self.to_dict(), directory)
+
+
+def write_tuning(data: Mapping[str, Any], directory: str | Path) -> Path:
+    """Write ``support_tuning.json`` and return its path."""
+    path = Path(directory) / TUNING_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1) + "\n")
+    return path
 
 
 def tune_support(
