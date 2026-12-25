@@ -15,8 +15,7 @@ the least detail, so the atom count alone cannot choose T. Two rules weigh them:
   save atoms. It is a convention, not an estimate of model error.
 
 Neither choice can be beaten in both atoms and detail. To choose by the error of a
-trained model instead, see :func:`pick_by_loss`. The theorems are in
-``EnvTok/Tuning`` of https://github.com/LouieSlocombe/py-envtok-lean.
+trained model instead, see :func:`pick_by_loss`.
 """
 
 import hashlib

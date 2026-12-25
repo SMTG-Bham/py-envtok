@@ -11,9 +11,8 @@ much chemical detail as fits.
 - Choose the periodic support threshold automatically with
   `coverage.min_structure_support: auto`, `--min-support auto` or `envtok tune`.
   Give an `atom_budget` or `atom_fraction` to keep the most distinct tokens that
-  fit. EnvTok tries every threshold that gives a different selection, following
-  the proofs in [py-envtok-lean](https://github.com/LouieSlocombe/py-envtok-lean).
-  The default threshold is still 100.
+  fit. EnvTok tries every threshold that gives a different selection. The default
+  threshold is still 100.
   [Tuning rules](docs/specification.md#21-automatic-threshold)
 - Choose the molecular support threshold the same way with
   `hierarchy.min_source_support: auto`. With an atom budget, EnvTok takes the

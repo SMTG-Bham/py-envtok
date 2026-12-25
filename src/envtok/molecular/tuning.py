@@ -13,9 +13,6 @@ the trials leave it out. Two rules choose among them:
   coverage averages over the token resolutions, because fine tokens are often
   unique to one atom. Counting only those would score every threshold alike. This
   rule is a convention, not an estimate of model error.
-
-The theorems are in ``EnvTok/Tuning/Molecular.lean`` of
-https://github.com/LouieSlocombe/py-envtok-lean.
 """
 
 import logging

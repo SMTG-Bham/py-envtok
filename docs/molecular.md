@@ -355,8 +355,6 @@ budget and enter the number it gives in the file.
 directory, and the other commands to the run directory. The saved configuration
 keeps `auto`. Reopening a run uses its saved targets and does not choose again.
 
-[Proofs](https://github.com/LouieSlocombe/py-envtok-lean#choosing-hyperparameters)
-
 </details>
 
 ## Geometry and safeguards

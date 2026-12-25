@@ -329,7 +329,6 @@ Raising *T* changes nothing until it passes the smallest support of a class
 formed on the ladder. EnvTok jumps from one such point to the next, so its trials
 include every selection that some *T* gives. A bisection could miss the best,
 because the atom count can rise and fall with *T*.
-[Proofs](https://github.com/LouieSlocombe/py-envtok-lean#choosing-hyperparameters)
 
 Each trial repeats fitting and selection, but not tokenisation. A synthetic pool
 of 5,000 structures needed 303 trials and 43 s. For larger pools, set
@@ -364,9 +363,11 @@ from envtok import pick_by_loss
 threshold = pick_by_loss({2: 0.21, 10: 0.24, 100: 0.30}, proposals=[2, 100], groups=201)
 ```
 
-With probability 0.95 the result is close to both the best proposal and the best
-trained model. The margin shrinks with the number of groups.
-[Margins and proof](https://github.com/LouieSlocombe/py-envtok-lean#choosing-the-method)
+With probability 1 − δ, where δ is `delta` (0.05 by default), the expected loss of
+the result is within √(2 ln(2*K*/δ) / *m*) of each of the *K* proposals and
+within √(2 ln(2*n*/δ) / *m*) of each of the *n* trained models. Here *m* is the
+number of groups. For 201 groups, 4 proposals and 100 models, these margins are
+0.225 and 0.287.
 
 </details>
 
