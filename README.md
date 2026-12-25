@@ -303,6 +303,9 @@ Set `source.label_namespace` to the method that produced your labels.
 For a hard ceiling, choose `selection.mode: budget` with exactly one of
 `atom_budget` (an integer) or `atom_fraction` (a fraction of the eligible
 training atoms). To run without a ceiling, use `mode: cover` and omit both.
+Set `hierarchy.min_source_support: auto` to use the finest environment classes
+that the budget allows.
+[Choose the threshold](https://github.com/SMTG-Bham/py-envtok/blob/main/docs/molecular.md#choose-the-support-threshold)
 
 ```bash
 envtok benchmark --config examples/molecular/omol/config.yaml

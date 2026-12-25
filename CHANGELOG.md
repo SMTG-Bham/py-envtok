@@ -9,7 +9,12 @@
   the proofs in [py-envtok-lean](https://github.com/LouieSlocombe/py-envtok-lean).
   The default threshold is still 100.
   [Tuning rules](docs/specification.md#21-automatic-threshold)
-- `tune_support` offers the same choice in Python. `pick_by_loss` chooses a
+- Choose the molecular support threshold the same way with
+  `hierarchy.min_source_support: auto`. With an atom budget, EnvTok takes the
+  smallest threshold whose chemical core meets every requirement. The default
+  is still 20, and saved runs remain readable.
+  [Molecular rules](docs/molecular.md#choose-the-support-threshold)
+- `tune_support` offers the periodic choice in Python. `pick_by_loss` chooses a
   threshold from the held-out losses of trained models.
 - Presence repair finds each structure with a lazy heap, which speeds up
   selection at high thresholds. Selections do not change.

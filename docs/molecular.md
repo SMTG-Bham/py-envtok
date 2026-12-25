@@ -6,6 +6,7 @@ Choose **cover** to seek all required targets without an atom limit, or
 **budget** to set a hard ceiling on the number of atoms.
 
 [Try a budget](#read-a-budgeted-run) · [Bring your data](#data-contract) ·
+[Choose the threshold](#choose-the-support-threshold) ·
 [Use Python](#use-the-python-api) · [Reopen a selection](#reopen-a-saved-selection)
 
 ## Run the engineering example
@@ -292,9 +293,74 @@ yourself.
 
 </details>
 
+## Choose the support threshold
+
+A token becomes a class of its own only if at least
+`hierarchy.min_source_support` configurations contain it. Otherwise its atoms
+move to a coarser token. The coarsest token stays a class however rare it is.
+The default is 20. **To let EnvTok choose the threshold**, set it to `auto` and
+say how many atoms you can afford.
+
+```yaml
+hierarchy:
+  min_source_support: auto
+selection:
+  mode: budget
+  atom_fraction: 0.25
+```
+
+`select` and `run` also accept `--min-support auto`. To see the choice without
+selecting, use `envtok tune`. Its `--atom-budget` and `--atom-fraction` replace
+the budget in the file.
+
+```bash
+envtok tune --config molecular.yaml --atom-fraction 0.25
+```
+
+| Setting | Threshold chosen |
+|---|---|
+| `mode: budget` | The smallest whose chemical core meets every requirement within the budget, less any background reserve |
+| `mode: cover` | The largest `token_coverage - atom_retention` of the chemical core |
+
+With a budget, the core chosen also represents every class of any higher
+threshold, as long as `rare_policy` is `protect`. **Set a budget if you can.**
+The rule for `cover` is a convention, and neither rule predicts model error.
+
+If no threshold works, the command stops and names the closest one. A class
+found in one configuration cannot have two representatives, so
+`min_selected_representatives: 2` usually needs `rare_policy: optional`.
+
+<details>
+<summary>What is counted, how geometry is affected and what is saved</summary>
+
+EnvTok tries each threshold at which a class or a requirement changes. With a
+budget it stops at the first that fits. A pool of 1,500 synthetic molecules with
+28,110 atoms needed 7 trials and 1.1 s for a 10% budget. Trying all 94
+thresholds in `cover` mode took 13 s. Features are computed once.
+
+`token_coverage` is the share of each distinct token's lineage found in the
+core, averaged over the tokens. Counting fine tokens alone would not do. The 650 atoms
+of the OMol25 sample have 646 different ones, so that rule would keep the whole
+pool.
+
+Trials leave out geometry refinement, which starts once the core is complete.
+In `cover` mode it adds further atoms. In `budget` mode it gets what the core
+leaves over, so a small threshold leaves it less. This did little harm on three
+synthetic pools of about 400 configurations, with budgets of 10% and 25%. The mean
+distance to the nearest selected environment was within 0.002 of the best of the
+fixed thresholds 5, 20 and 50. To keep atoms for geometry, tune with a smaller
+budget and enter the number it gives in the file.
+
+`support_tuning.json` lists every trial. `envtok tune` writes it to the work
+directory, and the other commands to the run directory. The saved configuration
+keeps `auto`. Reopening a run uses its saved targets and does not choose again.
+
+[Proofs](https://github.com/LouieSlocombe/py-envtok-lean#choosing-hyperparameters)
+
+</details>
+
 ## Geometry and safeguards
 
-`hierarchy.min_source_support` counts distinct source configurations.
 `hierarchy.min_selected_representatives` sets how many distinct selected
 configurations must represent each mandatory target. Rare classes are
 mandatory by default. To track them without requiring coverage, set
@@ -342,6 +408,7 @@ pass. Keep the original source available for future audits and exports.
 |---|---|
 | `coverage.json`, `report.html` | Coverage, deficits, cost and geometry distances. |
 | `selected_ids.txt` | Record IDs in export order. |
+| `support_tuning.json` | With `min_source_support: auto`, the thresholds tried and the one chosen. |
 | `selected_manifest.parquet` | State, source location and selection reason for each record. |
 | `subset.extxyz` or `subset.h5` | Selected configurations. Use `output.format: none` to defer export. |
 | `provenance.json` | Source digest, stage timings and cache location. |
@@ -353,6 +420,7 @@ pass. Keep the original source available for future audits and exports.
 | --- | --- |
 | `ingest`, `split` | Validate, group and deduplicate the full source. Write `ingestion.json` and `splits.json`. Molecular `inspect` does the same even with `--sample`. |
 | `featurize` | Compute or reuse checked local descriptor arrays and token signatures. |
+| `tune` | Choose `hierarchy.min_source_support`. Write `support_tuning.json`. |
 | `build-targets` | Fit the hierarchy and geometry regions and save their incidence. |
 | `select` | Select, audit, and write selected IDs and the source manifest. |
 | `audit` | Audit existing IDs against saved mandatory targets and the hard budget. |
