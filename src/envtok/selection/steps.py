@@ -1,5 +1,6 @@
 """Mandatory suppliers, redundancy pruning and rare-presence repair."""
 
+import heapq
 from collections.abc import Sequence
 
 import numpy as np
@@ -88,6 +89,7 @@ def repair(
     Among records supplying missing signatures, the one adding the most
     missing signatures wins; ties go to fewer atoms, then to the lower rank.
     This differs from the atom-normalised cover score, as in the reference.
+    Gains only fall as signatures are added, so a lazy heap finds each winner.
 
     Args:
         selected: Currently selected records.
@@ -109,14 +111,21 @@ def repair(
         for record in by_item.row(item).tolist():
             supply.setdefault(int(record), set()).add(item)
     need = set(np.flatnonzero(missing).tolist())
+    heap = [
+        (-len(items), int(natoms[record]), int(rank[record]), record)
+        for record, items in supply.items()
+    ]
+    heapq.heapify(heap)
     added: list[int] = []
-    while need and supply:
-        record, gain = max(
-            ((r, len(items & need)) for r, items in supply.items()),
-            key=lambda kv: (kv[1], -int(natoms[kv[0]]), -int(rank[kv[0]])),
-        )
+    while need and heap:
+        _, atoms, order, record = heapq.heappop(heap)
+        gain = len(supply[record] & need)
         if gain == 0:
-            break
+            continue
+        key = (-gain, atoms, order, record)
+        if heap and key > heap[0]:
+            heapq.heappush(heap, key)
+            continue
         added.append(record)
-        need -= supply.pop(record)
+        need -= supply[record]
     return added, len(need)

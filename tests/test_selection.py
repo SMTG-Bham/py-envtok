@@ -259,6 +259,23 @@ class TestSteps:
         assert unreachable == 1  # item 4 has no supplier
         assert repair([0, 1, 3], inc, natoms, rank) == ([], 1)
 
+    @pytest.mark.parametrize("seed", range(12))
+    def test_repair_agrees_with_a_full_rescan(self, seed: int) -> None:
+        incidence, natoms, rank = tie_heavy(seed)
+        selected = [0, 1]
+        items = [set(incidence.row(r).tolist()) for r in range(incidence.n_rows)]
+        need = set().union(*items) - items[0] - items[1]
+        expected = []
+        while need:
+            best = max(
+                range(incidence.n_rows),
+                key=lambda r: (len(items[r] & need), -natoms[r], -rank[r]),
+            )
+            expected.append(best)
+            need -= items[best]
+        assert len(expected) > 3
+        assert repair(selected, incidence, natoms, rank)[0] == expected
+
 
 class TestSelector:
     def test_settings_validation(self) -> None:
