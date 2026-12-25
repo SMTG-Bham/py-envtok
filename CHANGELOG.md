@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.5.0 — 2026-12-25
+
+EnvTok can now choose the support threshold for your dataset, for periodic
+structures and for molecules. Say how many atoms you can afford, and it keeps as
+much chemical detail as fits.
+
 - Choose the periodic support threshold automatically with
   `coverage.min_structure_support: auto`, `--min-support auto` or `envtok tune`.
   Give an `atom_budget` or `atom_fraction` to keep the most distinct tokens that
